@@ -26,6 +26,8 @@ export function toRows(state) {
   for (const t of state.tasks) m.set('task:' + t.id, cleanTask(t));
   for (const h of state.habits) m.set('habit:' + h.id, h);
   m.set('settings:main', syncedSettings(state.settings));
+  for (const [d, v] of Object.entries(state.days || {})) m.set('day:' + d, v);
+  for (const [d, v] of Object.entries(state.body || {})) m.set('body:' + d, v);
   return m;
 }
 
@@ -73,6 +75,21 @@ export function mergeRecord(kind, local, remote, localAt, remoteAt) {
     };
   }
   if (kind === 'habit') return { ...base, log: { ...(other.log || {}), ...(base.log || {}) } };
+  if (kind === 'day') {
+    // to-dos and pen strokes from both devices are kept; ticks from either side stay ticked
+    const byId = (a = [], b = []) => {
+      const m = new Map(a.map((x) => [x.id, x]));
+      for (const x of b) if (!m.has(x.id)) m.set(x.id, x);
+      return [...m.values()];
+    };
+    const out = { ...other, ...base };
+    const todos = byId(base.todos, other.todos).map((t) => ({ ...t, done: t.done || !!other.todos?.find((o) => o.id === t.id)?.done }));
+    const ink = byId(base.ink, other.ink);
+    if (todos.length) out.todos = todos;
+    if (ink.length) out.ink = ink;
+    return out;
+  }
+  if (kind === 'body') return { ...other, ...base };
   return base;
 }
 
@@ -88,6 +105,17 @@ export function applyRecord(state, kind, id, value) {
     const keep = Object.fromEntries(LOCAL_SETTINGS.map((k) => [k, state.settings[k]]));
     state.settings = { ...state.settings, ...value, ...keep };
     return hash(syncedSettings(state.settings)) !== before;
+  }
+  if (kind === 'day' || kind === 'body') {
+    const store = kind === 'day' ? (state.days ||= {}) : (state.body ||= {});
+    if (value === undefined) {
+      if (!(id in store)) return false;
+      delete store[id];
+      return true;
+    }
+    if (hash(store[id]) === hash(value)) return false;
+    store[id] = JSON.parse(JSON.stringify(value));
+    return true;
   }
   const list = kind === 'task' ? state.tasks : kind === 'habit' ? state.habits : null;
   if (!list) return false;

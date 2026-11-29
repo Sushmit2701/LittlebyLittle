@@ -14,9 +14,13 @@ export function defaultState() {
       unavailableDates: [], // 'YYYY-MM-DD' (on-call, leave …)
       aiKey: '',
       theme: 'auto',
+      calMax: 1800, // "stayed under?" for calories
+      gymTarget: 3, // sessions a week (3–4)
     },
     tasks: [],
     habits: [],
+    days: {}, // 'YYYY-MM-DD' → { gym, cal, notes, todos, ink }
+    body: {}, // 'YYYY-MM-DD' → { kg, fat }
     lockedDay: null, // a day where "Too much today" was pressed: nothing new is added to it
     lastPlanned: null,
     notice: null,

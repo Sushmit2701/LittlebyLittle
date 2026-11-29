@@ -330,6 +330,13 @@ async function push() {
   }
 }
 
+/** Call a database function as the signed-in person. */
+export async function rpc(name, args = {}) {
+  if (!session()) throw new Error('Sign in to sync first.');
+  try { return await rest('/rest/v1/rpc/' + name, { method: 'POST', body: args }); }
+  catch (e) { throw e.offline ? new Error('You’re offline. Try again when you’re connected.') : e; }
+}
+
 // ---------- running in the background ----------
 let started = false;
 let timer = null;

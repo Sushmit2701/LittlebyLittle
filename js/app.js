@@ -8,10 +8,32 @@ import { parseDictation } from './parser.js';
 import { buildICS, deliverICS } from './ics.js';
 import { aiParse, aiSteps } from './ai.js';
 import * as Cloud from './cloud.js';
+import { AREAS, AREA_ORDER, starterHabits, upgradeHabit, isScheduled, habitMark, gymStreak } from './life.js';
+import { renderProgress, pipCard } from './progress.js';
+import { renderPlanner, daySheet, shiftAnchor, checkins, dayList, inkTools } from './planner.js';
+import { mountInk } from './ink.js';
 
 let state = load();
 let today = D.todayStr();
-const ui = { drafts: [], results: null, dictation: '', busy: false, listening: false, editing: null, confirmDelete: false };
+const phone = () => window.matchMedia('(max-width: 700px)').matches;
+const ui = {
+  drafts: [], results: null, dictation: '', busy: false, listening: false, editing: null, confirmDelete: false,
+  planner: { view: 'week', anchor: null },
+  ink: { color: 'ink', tool: 'pen', finger: phone() },
+  inkDate: null,
+};
+
+// Habits from before areas existed get defaults; first run gets the starter habits (once, on any device).
+function upgrade() {
+  state.days ||= {};
+  state.body ||= {};
+  state.habits.forEach((h) => upgradeHabit(h, today));
+  if (!state.settings.startersAdded) {
+    for (const h of starterHabits(today)) if (!state.habits.some((x) => x.id === h.id)) state.habits.push(h);
+    state.settings.startersAdded = true;
+  }
+}
+upgrade();
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -157,6 +179,7 @@ function renderToday() {
   let done = 0;
   for (const { c } of items) { total += c.minutes; if (c.done) done += c.minutes; }
   for (const h of habits) { total += h.minutes; if (h.log?.[today]) done += h.minutes; }
+  habits.sort((a, b) => AREA_ORDER.indexOf(a.area) - AREA_ORDER.indexOf(b.area));
 
   const notice = state.notice?.date === today
     ? `<div class="note"><p>${esc(state.notice.text)}</p><div><button class="btn-text" data-act="dismiss-notice">Okay</button></div></div>` : '';
@@ -165,7 +188,7 @@ function renderToday() {
     ? `<div class="note note-warm"><p>One task needs a little more room. Have a look in All tasks when you’re ready.</p></div>` : '';
 
   let list;
-  if (!state.tasks.length && !state.habits.length) {
+  if (!state.tasks.length && !habits.length) {
     list = `<div class="card empty">
       <h2>Nothing planned yet</h2>
       <p class="muted">Tell the app what’s pending and when it’s due. It does the splitting.</p>
@@ -190,15 +213,22 @@ function renderToday() {
             </div>
           </div>
         </li>`).join('')}
-      ${habits.map((h) => `
-        <li class="card item ${h.log?.[today] ? 'is-done' : ''}" style="${tint(h.id)}">
-          <button class="tick" data-act="habit-tick" data-id="${h.id}" aria-pressed="${!!h.log?.[today]}" aria-label="${h.log?.[today] ? 'Mark not done' : 'Mark done'}: ${esc(h.name)}">${CHECK}</button>
+      ${habits.map((h) => {
+        const m = habitMark(h, today);
+        return `
+        <li class="card item ${m ? 'is-done' : ''}" style="${tint(h.id)}">
+          <button class="tick" data-act="habit-tick" data-id="${h.id}" aria-pressed="${!!m}" aria-label="${m ? 'Mark not done' : 'Mark done'}: ${esc(h.name)}">${CHECK}</button>
           <div class="item-body">
             <p class="item-title">${esc(h.name)}</p>
-            <p class="item-meta">Habit · ${h.minutes} min</p>
-            <div class="item-actions"><button class="btn btn-sm btn-quiet" data-act="habit-timer" data-id="${h.id}">Start ${h.minutes}-minute timer</button></div>
+            <p class="item-meta">${AREAS[h.area]?.label || 'Habit'}${h.after ? ` · after ${esc(h.after.replace(/^after\s+/i, ''))}` : ''}${m === 'tiny' ? ' · 2-minute version ✓' : ` · ${h.minutes} min`}</p>
+            ${h.identity && !m ? `<p class="identity">“${esc(h.identity)}”</p>` : ''}
+            <div class="item-actions">
+              ${h.tiny ? `<button class="btn btn-sm" data-act="habit-tick" data-id="${h.id}" data-mode="tiny">2-min: ${esc(h.tiny)}</button>` : ''}
+              <button class="btn btn-sm btn-quiet" data-act="habit-timer" data-id="${h.id}">Start ${h.minutes}-minute timer</button>
+            </div>
           </div>
-        </li>`).join('')}
+        </li>`;
+      }).join('')}
     </ul>`;
   }
 
@@ -214,8 +244,13 @@ function renderToday() {
       ${ring(done, total)}
     </section>
     ${notice}
+    <section class="card checkin" aria-label="Today's check-in">
+      <div><p class="eyebrow">Check-in</p><p class="small muted">${gymLine()}</p></div>
+      ${checkins(state, today, state.settings.calMax || 1800)}
+    </section>
     ${list}
     ${roomNote}
+    ${pipCard(ctx())}
     ${open ? `<button class="btn btn-block" data-act="export-today">Add today’s chunks to calendar</button>` : ''}
     <section class="card week" aria-label="This week">
       <p class="eyebrow">This week</p>
@@ -439,19 +474,12 @@ function renderTasks() {
       <div class="task-meta"><span>${percent(t)}% done</span><span>${left.length ? `${left.length} ${left.length === 1 ? 'chunk' : 'chunks'} left${next ? ` · next ${/^(Today|Tomorrow)$/.test(D.fmtDay(next, today)) ? D.fmtDay(next, today).toLowerCase() : D.fmtDay(next)}` : ''}` : 'All done'}</span></div>
     </button>`;
   };
-  const habitCard = (h) => {
-    const days = WEEK.filter((d) => h.days.includes(d)).map((d) => SHORT_DAY[d]).join(', ');
-    return `<button class="card task" data-act="open-habit" data-id="${h.id}" style="${tint(h.id)}">
-      <div class="task-top"><span class="task-name">${esc(h.name)}</span><span class="task-due">${h.minutes} min</span></div>
-      <div class="task-meta"><span>${days}</span></div>
-    </button>`;
-  };
   return `
     <div class="section-head"><h1>All tasks</h1></div>
     ${open.length ? open.map(card).join('') : `<div class="card empty"><h2>No tasks waiting</h2><p class="muted">Nice and clear.</p><a class="btn btn-primary" href="#add">Add a task</a></div>`}
     ${open.length ? `<button class="btn btn-block" data-act="export-all">Add all upcoming to calendar</button>` : ''}
-    <div class="section-head"><h2>Little habits</h2><button class="btn btn-sm btn-quiet" data-act="new-habit">Add a habit</button></div>
-    ${state.habits.length ? state.habits.map(habitCard).join('') : '<p class="muted small">Small things you’d like a bit of each week, like the gym three times or 20 minutes of your course. They show up in Today on their days.</p>'}
+    <a class="card task" href="#progress"><div class="task-top"><span class="task-name">Habits and trends</span><span class="task-due">${state.habits.length} habits →</span></div>
+      <div class="task-meta"><span>Streaks, boxes and Pip’s mountain live in Progress.</span></div></a>
     ${finished.length ? `<div class="section-head"><h2>Finished</h2></div>${finished.map(card).join('')}` : ''}`;
 }
 
@@ -464,6 +492,8 @@ function openSheet(html) {
 }
 function closeSheet() {
   $('#sheet').hidden = true;
+  $('#sheet').classList.remove('wide');
+  ui.dayOpen = null;
   document.body.style.overflow = '';
   ui.editing = null;
   ui.confirmDelete = false;
@@ -527,7 +557,15 @@ function habitSheet() {
   const h = ui.editing;
   openSheet(`${sheetHead(h.isNew ? 'New habit' : 'Edit habit')}
     <form id="habit-form" class="stack">
-      <label class="field">Habit<input class="input" id="h-name" name="name" value="${esc(h.name)}" placeholder="e.g. Gym, Cook a proper meal, Course"></label>
+      <label class="field">Habit<input class="input" id="h-name" name="name" value="${esc(h.name)}" placeholder="e.g. Make my bed, 20 minutes of my course"></label>
+      <div class="stack" style="gap:6px"><span class="small muted">Area of life</span>
+        <div class="days">${AREA_ORDER.map((a) => `<button type="button" class="chip" data-act="h-area" data-v="${a}" aria-pressed="${h.area === a}">${AREAS[a].label}</button>`).join('')}</div></div>
+      <label class="field">Who this makes me <span class="small muted" style="font-weight:400">(the identity each tick votes for)</span>
+        <input class="input" id="h-identity" name="identity" value="${esc(h.identity || '')}" placeholder="e.g. I keep a calm home"></label>
+      <div class="two">
+        <label class="field">After I… <span class="small muted" style="font-weight:400">(habit stacking)</span><input class="input" id="h-after" name="after" value="${esc(h.after || '')}" placeholder="e.g. wake up"></label>
+        <label class="field">2-minute version<input class="input" id="h-tiny" name="tiny" value="${esc(h.tiny || '')}" placeholder="e.g. Read one page"></label>
+      </div>
       <div class="two">
         <label class="field">How long<select class="input" id="h-minutes" name="minutes">${[10, 15, 20, 30, 45, 60, 90].map((m) => `<option value="${m}" ${+h.minutes === m ? 'selected' : ''}>${m} min</option>`).join('')}</select></label>
         <label class="field">Times a week<select class="input" id="h-times" name="times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${h.days.length === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
@@ -545,7 +583,11 @@ function saveHabit() {
   if (!h.name.trim()) return toast('Give the habit a name first.');
   if (!h.days.length) return toast('Pick at least one day.');
   const existing = state.habits.find((x) => x.id === h.id);
-  const data = { id: h.id, name: h.name.trim(), minutes: +h.minutes, days: [...h.days], log: existing?.log || {}, tint: existing?.tint || nextTint() };
+  const data = {
+    id: h.id, name: h.name.trim(), minutes: +h.minutes, days: [...h.days], log: existing?.log || {},
+    area: h.area || 'fun', identity: (h.identity || '').trim(), after: (h.after || '').trim().replace(/^after\s+/i, ''), tiny: (h.tiny || '').trim(),
+    since: existing?.since || today, tint: AREAS[h.area || 'fun'].tint,
+  };
   if (existing) Object.assign(existing, data); else state.habits.push(data);
   persist();
   closeSheet();
@@ -585,6 +627,11 @@ function prefsSheet() {
       </div>
       <div class="stack" style="gap:8px"><span class="field">Default chunk size</span>${seg('pref-chunk', s.defaultChunk, [[10, '10 min'], [30, '30 min']])}</div>
       <div class="stack" style="gap:8px"><span class="field">Appearance</span>${seg('pref-theme', s.theme, [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}</div>
+      <div class="two">
+        <label class="field">Calories: stay under<input class="input" type="number" inputmode="numeric" min="800" max="6000" step="50" id="p-cal" data-pref="calMax" value="${s.calMax || 1800}"></label>
+        <label class="field">Gym sessions a week<select class="input" id="p-gym" data-pref="gymTarget">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.gymTarget || 3) === n ? 'selected' : ''}>${n} or more</option>`).join('')}</select></label>
+      </div>
+      <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">Weight and body fat from Apple Health</button></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
       <label class="field">Anthropic API key (optional)
@@ -1009,9 +1056,201 @@ async function exportCalendar(scope) {
   else if (how === 'failed') toast('Couldn’t make the calendar file in this browser.');
 }
 
+// ---------- Planner, check-ins, Progress ----------
+
+const ctx = () => ({ state, today, esc, tint, ui, CHECK });
+
+function gymLine() {
+  const target = state.settings.gymTarget || 3;
+  const g = gymStreak(state, today, target);
+  const left = Math.max(0, target - g.thisWeek);
+  return `Gym ${g.thisWeek} of ${target} this week${left ? '' : ' ✓'}${g.weeks ? ` · ${g.weeks}-week streak` : ''}`;
+}
+
+function day(d, create = true) {
+  if (!state.days[d] && create) state.days[d] = {};
+  return state.days[d] || {};
+}
+function tidyDay(d) {
+  const v = state.days[d];
+  if (!v) return;
+  for (const k of Object.keys(v)) if (v[k] === undefined || v[k] === '' || (Array.isArray(v[k]) && !v[k].length) || v[k] === false) delete v[k];
+  if (!Object.keys(v).length) delete state.days[d];
+}
+
+// ----- little celebrations -----
+function pop(el, emoji = '👍') {
+  if (!el?.getBoundingClientRect || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = el.getBoundingClientRect();
+  const p = document.createElement('span');
+  p.className = 'pop';
+  p.textContent = emoji;
+  p.style.left = `${r.left + r.width / 2}px`;
+  p.style.top = `${r.top}px`;
+  document.body.appendChild(p);
+  setTimeout(() => p.remove(), 1100);
+}
+function confetti() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  const colors = ['var(--pink)', 'var(--amber)', 'var(--green)', 'var(--blue)', 'var(--violet)'];
+  for (let i = 0; i < 26; i++) {
+    const c = document.createElement('i');
+    c.style.left = `${10 + Math.random() * 80}%`;
+    c.style.background = colors[i % colors.length];
+    c.style.animationDelay = `${Math.random() * 0.25}s`;
+    c.style.setProperty('--drift', `${(Math.random() - 0.5) * 120}px`);
+    box.appendChild(c);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 1800);
+}
+function pipHop() {
+  document.querySelectorAll('.pip').forEach((p) => { p.classList.remove('yay'); void p.getBoundingClientRect(); p.classList.add('yay'); });
+}
+
+// After a habit tick: a whole area done for the day is worth a little "yay".
+function areaCheer(h, d) {
+  if (d !== today) return;
+  const mine = state.habits.filter((x) => x.area === h.area && isScheduled(x, d));
+  if (mine.length && mine.every((x) => habitMark(x, d))) {
+    setTimeout(() => { toast(`${AREAS[h.area].label} is done for today. Yay!`); pipHop(); }, 350);
+  }
+}
+
+// ----- writing pages -----
+function mountInks(root = document) {
+  root.querySelectorAll('canvas[data-ink]').forEach((cv) => {
+    const d = cv.dataset.ink;
+    mountInk(cv, {
+      get: () => state.days[d]?.ink || [],
+      set: (strokes) => {
+        day(d).ink = strokes;
+        tidyDay(d);
+        ui.inkDate = d;
+        persistSoon();
+      },
+      tools: () => ui.ink,
+    });
+  });
+}
+let saveTimer2 = null;
+function persistSoon() {
+  clearTimeout(saveTimer2);
+  saveTimer2 = setTimeout(persist, 400);
+}
+
+function openDay(d) {
+  ui.dayOpen = d;
+  openSheet(`${sheetHead(D.fmtLong(d))}${daySheet(ctx(), d)}`);
+  $('#sheet').classList.add('wide');
+  mountInks($('#sheet'));
+}
+function refreshDayViews(d) {
+  if (ui.dayOpen && !$('#sheet').hidden) {
+    const sc = $('.sheet-panel').scrollTop;
+    openDay(ui.dayOpen);
+    $('.sheet-panel').scrollTop = sc;
+  }
+  // redraw only the parts of a week page that changed, so writing pages aren't re-mounted
+  const page = document.querySelector(`.day-page[data-day="${d}"]`);
+  if (page) {
+    page.querySelector('.checkins').outerHTML = checkins(state, d, state.settings.calMax || 1800);
+    const list = page.querySelector('.mini-list');
+    const form = page.querySelector('.todo-add');
+    const html = dayList(ctx(), d);
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    list.replaceWith(tmp.querySelector('.mini-list'));
+    form.replaceWith(tmp.querySelector('.todo-add'));
+    return true;
+  }
+  return false;
+}
+
+// ----- weight and body fat -----
+function bodySheet() {
+  const v = state.body[today] || {};
+  openSheet(`${sheetHead('Add weight')}
+    <form id="body-form" class="stack">
+      <div class="two">
+        <label class="field">Weight (kg)<input class="input" id="b-kg" name="kg" type="number" inputmode="decimal" step="0.1" min="20" max="400" value="${v.kg ?? ''}"></label>
+        <label class="field">Body fat (%)<input class="input" id="b-fat" name="fat" type="number" inputmode="decimal" step="0.1" min="2" max="70" value="${v.fat ?? ''}"></label>
+      </div>
+      <label class="field">Date<input class="input" id="b-date" name="date" type="date" max="${today}" value="${today}"></label>
+      <button class="btn btn-primary btn-block" type="submit">Save</button>
+      <p class="small muted">The trend uses a 7-day average, so one heavy day after a salty meal barely moves it.</p>
+    </form>`);
+}
+function saveBody(form) {
+  const kg = parseFloat(form.kg.value);
+  const fat = parseFloat(form.fat.value);
+  const d = form.date.value || today;
+  if (!kg && !fat) return toast('Add a weight or a body fat number.');
+  state.body[d] = { ...(state.body[d] || {}), ...(kg ? { kg: Math.round(kg * 10) / 10 } : {}), ...(fat ? { fat: Math.round(fat * 10) / 10 } : {}) };
+  persist();
+  closeSheet();
+  toast('Saved.');
+}
+
+// ----- Apple Health, through an Apple Shortcut -----
+function healthSheet(key) {
+  const st = Cloud.getStatus();
+  const c = Cloud.config();
+  if (!st.signedIn) {
+    openSheet(`${sheetHead('Apple Health')}
+      <p>Apple only lets App Store apps read Health directly, so this works through a small Apple Shortcut on your iPhone. Each morning it reads your latest weight and body fat and sends them to your sync, and they appear on all your devices.</p>
+      <div class="note note-warm"><p>Sign in to sync first (Settings → Sync across devices). The Shortcut sends your numbers to your own sync account.</p></div>`);
+    return;
+  }
+  const url = `${c.url}/rest/v1/rpc/chunker_log_body`;
+  const copy = (label, value) => `<div class="copy-row"><span class="small muted">${label}</span><code>${esc(value)}</code><button class="btn btn-sm" data-act="copy" data-v="${esc(value)}">Copy</button></div>`;
+  openSheet(`${sheetHead('Apple Health')}
+    <div class="stack health-steps">
+      <p>A small Apple Shortcut reads your latest weight and body fat from Health each morning and sends them here. It takes about 5 minutes to set up once, on your iPhone.</p>
+      ${key ? `<div class="note"><p><b>Your Health key</b> is below. It’s shown once, so copy it into the Shortcut now. Making a new key stops the old one working.</p></div>
+        ${copy('Health key', key)}` : `<button class="btn btn-primary" data-act="health-key">Make my Health key</button>`}
+      <ol class="steps">
+        <li>Open <b>Shortcuts</b> → <b>+</b>, and name it <i>Chunker Health</i>.</li>
+        <li>Add <b>Find Health Samples</b>: Type <i>Weight</i>, Sort by <i>Start Date</i>, <i>Latest First</i>, Limit <i>1</i>.</li>
+        <li>Add <b>Get Details of Health Sample</b> → <i>Value</i>.</li>
+        <li>Add another <b>Find Health Samples</b> for <i>Body Fat Percentage</i> (same settings), then <b>Get Details of Health Sample</b> → <i>Value</i>.</li>
+        <li>Add <b>Get Contents of URL</b>, set the URL below, Method <i>POST</i>, then:
+          <ul><li>Headers: <i>apikey</i> = the key below, and <i>Content-Type</i> = <i>application/json</i>.</li>
+          <li>Request Body: <i>JSON</i>, with <i>p_key</i> (Text) = your Health key, <i>p_kg</i> (Text) = the weight Value, <i>p_fat</i> (Text) = the body fat Value.</li></ul></li>
+        <li>Run it once and allow Health access. Your weight shows up in Progress within a minute.</li>
+        <li>Make it automatic: <b>Automation</b> → <b>+</b> → <i>Time of Day</i>, 8:00, Daily → <i>Run Immediately</i> → choose <i>Chunker Health</i>.</li>
+      </ol>
+      ${copy('URL', url)}
+      ${copy('apikey', c.anonKey)}
+      <p class="small muted">The apikey is the app’s public key, the same one built into the app. Your Health key is the private part: it only lets something add weight and body fat to your account, nothing else.</p>
+    </div>`);
+}
+async function makeHealthKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const key = 'chk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    await Cloud.rpc('chunker_set_health_key', { p_key: key });
+    healthSheet(key);
+  } catch (e) {
+    toast(/function|not find|PGRST202/i.test(e.message) ? 'Run the latest supabase/chunker.sql in Supabase first.' : e.message);
+  }
+}
+
+function afterDayChange(d) {
+  if (!refreshDayViews(d) || ui.dayOpen) render();
+}
+function redrawInkTools() {
+  document.querySelectorAll('.ink-tools').forEach((t) => { t.outerHTML = inkTools(ui); });
+}
+
 // ---------- render & events ----------
 
-const VIEWS = { today: renderToday, add: renderAdd, tasks: renderTasks };
+const VIEWS = {
+  today: renderToday, planner: () => renderPlanner(ctx()), add: renderAdd, tasks: renderTasks, progress: () => renderProgress(ctx()),
+};
+const WIDE = ['planner', 'progress'];
 function currentView() {
   const h = location.hash.slice(1);
   return VIEWS[h] ? h : 'today';
@@ -1022,7 +1261,21 @@ function render() {
     if (a.dataset.tab === name) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
-  $('#view').innerHTML = VIEWS[name]();
+  const view = $('#view');
+  view.classList.toggle('wide', WIDE.includes(name));
+  const scroller = $('#week-scroll');
+  const keepX = scroller ? scroller.scrollLeft : null;
+  view.innerHTML = VIEWS[name]();
+  mountInks(view);
+  const ws = $('#week-scroll');
+  if (ws) {
+    if (keepX != null && !ui.scrollToDay) ws.scrollLeft = keepX;
+    else {
+      const target = ws.querySelector(`[data-day="${ui.scrollToDay || today}"]`);
+      if (target) ws.scrollLeft = target.offsetLeft - ws.offsetLeft - 8;
+    }
+    ui.scrollToDay = null;
+  }
 }
 
 const actions = {
@@ -1038,17 +1291,113 @@ const actions = {
       delete c.doneOn;
     }
     persist();
+    if (c.done) pop(el);
     if (ui.editing && !$('#sheet').hidden) taskSheet();
+    if (ui.dayOpen && !$('#sheet').hidden) refreshDayViews(ui.dayOpen);
     render();
   },
   'habit-tick'(el) {
     const h = state.habits.find((x) => x.id === el.dataset.id);
+    const d = el.dataset.date || today;
+    const tiny = el.dataset.mode === 'tiny';
     h.log = h.log || {};
-    if (h.log[today]) delete h.log[today];
-    else { h.log[today] = true; toast(WARM[Math.floor(Math.random() * WARM.length)]); }
+    if (h.log[d] && (!tiny || h.log[d] === 'tiny')) delete h.log[d];
+    else {
+      h.log[d] = tiny ? 'tiny' : true;
+      pop(el, tiny ? '✌️' : '👍');
+      toast(tiny ? 'The 2-minute version counts. The system holds.' : WARM[Math.floor(Math.random() * WARM.length)]);
+      areaCheer(h, d);
+    }
     persist();
+    afterDayChange(d);
+  },
+  'gym-toggle'(el) {
+    const d = el.dataset.date || today;
+    const v = day(d);
+    v.gym = !v.gym;
+    tidyDay(d);
+    persist();
+    if (v.gym) {
+      pop(el, '💪');
+      const target = state.settings.gymTarget || 3;
+      const g = gymStreak(state, today, target);
+      if (d >= D.weekStart(today) && d <= today && g.thisWeek === target) {
+        confetti();
+        pipHop();
+        toast(`${target} sessions this week. That’s the system working.`);
+      } else toast('Gym logged. Nice work.');
+    }
+    afterDayChange(d);
+  },
+  'cal-cycle'(el) {
+    const d = el.dataset.date || today;
+    const v = day(d);
+    v.cal = !v.cal ? 'in' : v.cal === 'in' ? 'over' : undefined;
+    tidyDay(d);
+    persist();
+    if (v.cal === 'in') { pop(el, '🥗'); toast(`Under ${state.settings.calMax || 1800}. Nicely done.`); }
+    else if (v.cal === 'over') toast('Logged. One day over never breaks the run.');
+    afterDayChange(d);
+  },
+  'cal-set'(el) {
+    const d = el.dataset.date || today;
+    const v = day(d);
+    v.cal = v.cal === el.dataset.v ? undefined : el.dataset.v;
+    tidyDay(d);
+    persist();
+    if (v.cal === 'in') pop(el, '🥗');
+    afterDayChange(d);
+  },
+  'todo-toggle'(el) {
+    const d = el.dataset.date;
+    const t = (day(d).todos || []).find((x) => x.id === el.dataset.id);
+    if (!t) return;
+    t.done = !t.done;
+    if (t.done) pop(el);
+    persist();
+    afterDayChange(d);
+  },
+  'todo-del'(el) {
+    const d = el.dataset.date;
+    day(d).todos = (day(d).todos || []).filter((x) => x.id !== el.dataset.id);
+    tidyDay(d);
+    persist();
+    afterDayChange(d);
+  },
+  'open-day'(el) { openDay(el.dataset.date); },
+  'planner-view'(el) {
+    ui.planner.view = el.dataset.v;
+    try { localStorage.setItem('chunker:planner-view', ui.planner.view); } catch { /* optional */ }
+    ui.scrollToDay = ui.planner.anchor || today;
     render();
   },
+  'planner-nav'(el) {
+    const dir = +el.dataset.v;
+    const p = ui.planner;
+    if (!dir) { p.anchor = null; ui.scrollToDay = today; }
+    else { p.anchor = shiftAnchor(p.anchor || today, p.view, dir); ui.scrollToDay = D.weekStart(p.anchor); }
+    render();
+  },
+  'ink-color'(el) { ui.ink.color = el.dataset.v; if (ui.ink.tool === 'eraser') ui.ink.tool = 'pen'; redrawInkTools(); },
+  'ink-tool'(el) { ui.ink.tool = el.dataset.v; redrawInkTools(); },
+  'ink-finger'() { ui.ink.finger = !ui.ink.finger; redrawInkTools(); toast(ui.ink.finger ? 'Finger writing on. Scroll from the edges of the page.' : 'Finger writing off. Apple Pencil still writes.'); },
+  'ink-undo'() {
+    const d = ui.inkDate;
+    const strokes = d && state.days[d]?.ink;
+    if (!strokes?.length) return toast('Nothing to undo.');
+    strokes.pop();
+    tidyDay(d);
+    persist();
+    document.querySelectorAll(`canvas[data-ink="${d}"]`).forEach((c) => c._ink?.redraw());
+  },
+  'log-body'() { bodySheet(); },
+  'health-setup'() { healthSheet(); },
+  'health-key'() { makeHealthKey(); },
+  copy(el) {
+    const v = el.dataset.v;
+    navigator.clipboard?.writeText(v).then(() => toast('Copied.')).catch(() => toast('Press and hold the text to copy it.'));
+  },
+  'h-area'(el) { ui.editing.area = el.dataset.v; habitSheet(); },
   'too-much'(el) {
     const { c } = findChunk(el.dataset.id);
     c.notBefore = D.addDays(today, 1);
@@ -1166,7 +1515,7 @@ const actions = {
     toast('Task deleted.');
   },
   'new-habit'() {
-    ui.editing = { id: uid(), isNew: true, name: '', minutes: 20, days: suggestHabitDays(3, state.settings.offWeekdays) };
+    ui.editing = { id: uid(), isNew: true, name: '', minutes: 20, area: 'health', identity: '', after: '', tiny: '', days: [1, 2, 3, 4, 5, 6, 0] };
     habitSheet();
   },
   'open-habit'(el) {
@@ -1231,6 +1580,16 @@ document.addEventListener('submit', (e) => {
   if (form.dataset.draft != null) submitDraft(+form.dataset.draft);
   else if (form.id === 'task-form') saveTask();
   else if (form.id === 'habit-form') saveHabit();
+  else if (form.id === 'body-form') saveBody(form);
+  else if (form.classList.contains('todo-add')) {
+    const text = form.text.value.trim();
+    if (!text) return;
+    const d = form.dataset.date;
+    day(d).todos = [...(day(d).todos || []), { id: uid(), text, done: false }];
+    persist();
+    afterDayChange(d);
+    document.querySelector(`.todo-add[data-date="${d}"] input`)?.focus();
+  }
   else if (form.id === 'email-form') {
     const btn = form.querySelector('button');
     btn.disabled = true;
@@ -1243,6 +1602,13 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.id === 'dictation') { ui.dictation = el.value; return; }
+  if (el.dataset.notes) {
+    const d = el.dataset.notes;
+    day(d).notes = el.value;
+    tidyDay(d);
+    persistSoon();
+    return;
+  }
   const draft = el.closest('[data-draft]');
   if (draft && el.name) {
     const d = ui.drafts[+draft.dataset.draft];
@@ -1254,7 +1620,7 @@ document.addEventListener('input', (e) => {
     return;
   }
   if (ui.editing && el.closest('#habit-form')) {
-    if (el.name === 'name') ui.editing.name = el.value;
+    if (['name', 'identity', 'after', 'tiny'].includes(el.name)) ui.editing[el.name] = el.value;
     if (el.name === 'minutes') ui.editing.minutes = +el.value;
     if (el.name === 'times') {
       ui.editing.days = suggestHabitDays(+el.value, state.settings.offWeekdays);
@@ -1268,6 +1634,8 @@ document.addEventListener('change', (e) => {
   // a picked deadline or total time may answer the draft's question, so redraw it
   const draft = el.closest('[data-draft]');
   if (draft && (el.name === 'deadline' || el.name === 'minutes')) { render(); return; }
+  if (el.dataset.pref === 'calMax' && +el.value >= 800) { setPref('calMax', Math.round(+el.value), false); toast('Calorie limit saved.'); }
+  if (el.dataset.pref === 'gymTarget') { setPref('gymTarget', +el.value, false); toast('Gym target saved.'); }
   if (el.dataset.pref === 'dailyLimit') { setPref('dailyLimit', +el.value); toast('Daily limit saved. The plan has been rebalanced.'); }
   if (el.dataset.pref === 'aiKey') { setPref('aiKey', el.value.trim(), false); toast(el.value.trim() ? 'Key saved on this phone.' : 'Key removed.'); }
   if (el.dataset.focus) { focusSetting(el); redrawFocus(); return; }
@@ -1290,15 +1658,23 @@ document.addEventListener('visibilitychange', () => {
 });
 setInterval(() => { if (dayCheck()) render(); }, 60000);
 
+try { const v = localStorage.getItem('chunker:planner-view'); if (v === 'week' || v === 'month') ui.planner.view = v; } catch { /* optional */ }
 applyTheme();
 dayCheck();
+persist();
 render();
 restoreTimer();
 
 Cloud.init({
   getState: () => state,
   // something arrived from another device: re-plan around it and redraw
-  onPulled: () => { replan(); render(); if (ui.editing?.id && !$('#sheet').hidden && taskById(ui.editing.id)) taskSheet(); },
+  onPulled: function pulled() {
+    upgrade();
+    replan();
+    if (document.body.dataset.inking) { setTimeout(pulled, 1500); return; } // don't interrupt a pen stroke
+    render();
+    if (ui.editing?.id && !$('#sheet').hidden && taskById(ui.editing.id)) taskSheet();
+  },
   onStatus: refreshSyncBox,
 });
 if (Cloud.isRedirect()) {

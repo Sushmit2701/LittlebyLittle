@@ -23,6 +23,30 @@ python3 -m http.server 8080
 
 Then open http://localhost:8080. Run the tests with `npm test` (Node 20 or newer, no packages to install).
 
+## Planner, habits and Progress
+
+Built for iPad (a sidebar and wide pages), and it works on iPhone and Mac too.
+
+**Planner**
+- **Week view:** seven paper-like day pages you scroll sideways. **Month view:** a big grid of boxes. Tap a day to open its full page.
+- Write on any day with **Apple Pencil** (pen, marker, five colours, eraser, undo). Fingers scroll unless you switch on *Finger*; on iPhone, finger writing is on by default.
+- Each day also has typed notes (iPad's Scribble works there too), its own to-dos, the day's chunks and habits to tick, and the gym and calorie check-ins.
+
+**Habits, the Atomic Habits way (systems, not goals)**
+- Five areas: Home, Health, Work, Study and Fun. Starter habits: make my bed after waking, laundry and a 1-hour tidy on Saturdays, a 10-minute walk or stretch, clear one admin task on weekdays, 20 minutes of my course, and something just for me. Edit or replace any of them.
+- Each habit has an identity line (*"I keep a calm home"*), an optional *after I…* to stack it on an existing routine, and a **2-minute version** that always counts.
+- **Never miss twice:** one missed day never breaks a streak; two in a row do. Today never counts as missed while it's still today.
+
+**Check-ins**
+- **Gym:** one tap. Counted in weeks: any week with 3 or more sessions (change it in Settings) keeps the streak, and one short week is forgiven.
+- **Calories:** one tap a day, *stayed under 1800?* Days you don't log never break the run.
+- **Weight and body fat:** added by hand, or automatically from **Apple Health** through an Apple Shortcut (Settings → Apple Health shows the steps; it needs sync switched on).
+
+**Progress**
+- **Pip** the mouse climbs a mountain as your systems hold over the last 4 weeks, past camps to the summit. Pip never falls: on a quiet week it rests at camp with a hot drink.
+- Gym weeks, the calorie strip, a 7-day average weight line with the month's range, identity "votes" per area, and a 12-week box grid for every habit.
+- Small celebrations: a thumbs-up when you tick, a hop when an area is done for the day, confetti when you reach your gym target for the week.
+
 ## Sync between iPhone, iPad and Mac
 
 Sync is optional. It uses the **same free Supabase project as Bibliophile**, so you sign in with the same account. Daily Chunker keeps its data in its own table and never touches your books.
@@ -30,7 +54,7 @@ Sync is optional. It uses the **same free Supabase project as Bibliophile**, so 
 **One-time setup in Supabase (about 3 minutes):**
 
 1. Open your project at [supabase.com](https://supabase.com) → **SQL Editor** → **New query**.
-2. Copy everything from [`supabase/chunker.sql`](supabase/chunker.sql), paste it in, and press **Run**. It's safe to run again.
+2. Copy everything from [`supabase/chunker.sql`](supabase/chunker.sql), paste it in, and press **Run**. It's safe to run again, and after an app update that mentions it, run it again to add new parts (the planner and Apple Health need the latest version).
 3. Open **Authentication → URL Configuration → Redirect URLs** → **Add URL**, and add:
    `https://sushmit2701.github.io/LittlebyLittle/**`
 
@@ -86,7 +110,9 @@ Paste an Anthropic API key in Settings and dictation is read by Claude, and chun
 | `js/ics.js` | Calendar file export |
 | `js/ai.js` | Optional Claude calls |
 | `js/cloud.js`, `js/sync-merge.js`, `js/cloud-config.js` | Optional sign-in and sync (Supabase) |
-| `supabase/chunker.sql` | The sync table and its security rules |
+| `supabase/chunker.sql` | The sync table, its security rules and the Apple Health hook |
+| `js/life.js`, `js/progress.js`, `js/pip.js` | Habits, streaks, check-ins, Progress and Pip |
+| `js/planner.js`, `js/ink.js` | The Planner and Apple Pencil writing |
 | `js/store.js`, `js/dates.js` | Saved data and date helpers |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Home-screen install and offline use |
 | `tests/` | Tests for the scheduler, parser and calendar file |

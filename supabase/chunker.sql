@@ -1,4 +1,4 @@
--- Daily Chunker — sync across your devices.
+-- Daily Chunker — sync across your devices, and weight and body fat from Apple Health.
 -- Run this once in your Supabase project (the same one Bibliophile uses):
 -- SQL Editor → New query → paste → Run. It's safe to run again, and it doesn't touch Bibliophile's tables.
 --
@@ -7,7 +7,7 @@
 
 create table if not exists public.chunker_records (
   user_id    uuid        not null default auth.uid() references auth.users (id) on delete cascade,
-  kind       text        not null check (kind in ('task', 'habit', 'settings')),
+  kind       text        not null,
   id         text        not null check (char_length(id) between 1 and 100),
   data       jsonb       check (data is null or pg_column_size(data) < 256000),
   deleted    boolean     not null default false,
@@ -15,6 +15,11 @@ create table if not exists public.chunker_records (
   updated_at timestamptz not null default now(),  -- when the server received it (set below)
   primary key (user_id, kind, id)
 );
+-- What a row can be: tasks, habits, settings, planner days and weigh-ins.
+alter table public.chunker_records drop constraint if exists chunker_records_kind_check;
+alter table public.chunker_records add constraint chunker_records_kind_check
+  check (kind in ('task', 'habit', 'settings', 'day', 'body'));
+
 create index if not exists chunker_records_user_updated on public.chunker_records (user_id, updated_at);
 
 create or replace function public.chunker_records_touch() returns trigger
@@ -36,3 +41,59 @@ create policy "own chunker records" on public.chunker_records for all to authent
 
 revoke all on public.chunker_records from anon;
 grant select, insert, update, delete on public.chunker_records to authenticated;
+
+-- =====================================================================
+-- Apple Health, through an Apple Shortcut.
+-- The app makes a private "Health key" and stores only its fingerprint here. The Shortcut sends the
+-- key with your weight and body fat; the key can do nothing except add those two numbers for you.
+-- =====================================================================
+
+create extension if not exists pgcrypto with schema extensions;
+
+create table if not exists public.chunker_health_keys (
+  user_id    uuid primary key references auth.users (id) on delete cascade,
+  key_hash   text not null unique,
+  created_at timestamptz not null default now()
+);
+alter table public.chunker_health_keys enable row level security;
+revoke all on public.chunker_health_keys from anon, authenticated;
+
+create or replace function public.chunker_set_health_key(p_key text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  if char_length(coalesce(p_key, '')) < 24 then raise exception 'That key is too short'; end if;
+  insert into public.chunker_health_keys (user_id, key_hash)
+  values (auth.uid(), encode(extensions.digest(p_key, 'sha256'), 'hex'))
+  on conflict (user_id) do update set key_hash = excluded.key_hash, created_at = now();
+end $$;
+revoke execute on function public.chunker_set_health_key(text) from public, anon;
+grant execute on function public.chunker_set_health_key(text) to authenticated;
+
+-- Numbers arrive as text so "72.4 kg", "72,4" or "0.18" (Health's body fat) all work.
+create or replace function public.chunker_log_body(p_key text, p_kg text default null, p_fat text default null, p_date text default null)
+returns text
+language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid;
+  d date := coalesce(nullif(p_date, '')::date, (now() at time zone 'Europe/London')::date);
+  kg numeric := replace(substring(coalesce(p_kg, '') from '[0-9]+(?:[.,][0-9]+)?'), ',', '.')::numeric;
+  fat numeric := replace(substring(coalesce(p_fat, '') from '[0-9]+(?:[.,][0-9]+)?'), ',', '.')::numeric;
+  data jsonb;
+begin
+  select user_id into uid from public.chunker_health_keys
+   where key_hash = encode(extensions.digest(coalesce(p_key, ''), 'sha256'), 'hex');
+  if uid is null then raise exception 'Unknown Health key'; end if;
+  if fat is not null and fat < 1 then fat := fat * 100; end if;  -- Health gives 0.18 for 18 %
+  if kg is not null and (kg < 20 or kg > 400) then kg := null; end if;
+  if fat is not null and (fat < 2 or fat > 70) then fat := null; end if;
+  data := jsonb_strip_nulls(jsonb_build_object('kg', round(kg, 1), 'fat', round(fat, 1)));
+  if data = '{}'::jsonb then return 'nothing to log'; end if;
+  insert into public.chunker_records (user_id, kind, id, data, deleted, client_at)
+  values (uid, 'body', d::text, data, false, now())
+  on conflict (user_id, kind, id) do update
+    set data = coalesce(public.chunker_records.data, '{}'::jsonb) || excluded.data, deleted = false, client_at = now();
+  return 'saved';
+end $$;
+revoke execute on function public.chunker_log_body(text, text, text, text) from public;
+grant execute on function public.chunker_log_body(text, text, text, text) to anon, authenticated;
