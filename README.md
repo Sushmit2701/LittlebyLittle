@@ -36,7 +36,7 @@ Talk to Claude in the Claude app (typing, dictation or voice mode) and it plans 
 **What Claude can do** (it asks before saving a plan):
 - **Read your day:** chunks due, habits, to-dos, unfinished things, gym this week, calories and weight.
 - **Suggest a plan** using the app's own rules, change it as you talk ("move the email to lunch", "make it lighter"), then **save** it. The timeline appears on Today on all your devices within seconds.
-- **Add tasks** with deadlines (the app splits them into chunks), **log** gym, calories, weight and body fat, and **tick things off** ("I made the bed and did the audit chunk").
+- **Add tasks** with deadlines (the app splits them into chunks), **change tasks** (deadline, time, chunk size, priority, name, or remove one after asking), **log** gym, calories, weight and body fat, and **tick things off** ("I made the bed and did the audit chunk").
 - **Tell you how it's going:** streaks, Pip's camp, the week's gym count.
 
 **Privacy:** the link's private key lets Claude read and change only your Daily Chunker planner. It can't see Bibliophile or change your settings, and the key is stored only as a fingerprint. Making a new link stops the old one.
@@ -53,7 +53,8 @@ Tap **Plan my day** on Today and talk for 30 seconds (the mic button, or your ke
 - On your usual work days, work is pencilled in automatically unless you say "day off" (Settings → Your usual day).
 - You get a **suggested plan** around your fixed times. Your One Thing goes first, in the earliest long stretch. Important jobs and today's chunks follow, and small jobs are batched into one **quick sweep**. Fun is protected in the evening and never counts against the day. There's a wind-down before bed, and the day is never packed full. Today's habits fit into what's left.
 - Change anything before you start: edit, move between groups, change how long, add or remove fixed times, or tap **Lighter day**. Then tap **Let's go**.
-- Today then shows your day as a timeline with **Now** and **Next**, ticks and a timer for each block. **Re-plan** at any time: it starts from now and keeps what's done.
+- Today then shows your day as a **board** from now until bedtime. The times are only suggestions: start any block's timer (▶) whenever you like, **drag ⠿ to move** a block (things after it slide along), drag its bottom edge to make it longer or shorter, and **×** takes it off the board. Anything not on the board waits in a tray, one tap to add it into the next free gap. **Re-plan** redoes the whole day from now.
+- **Bedtimes:** set a later one for Friday and Saturday nights in Settings → Your usual day (after midnight is fine).
 - Anything that didn't fit is listed kindly ("Not today, and that's fine"), and unfinished important things are offered again in the next few mornings.
 - Later, your calendar events can feed into the plan automatically (see the roadmap).
 

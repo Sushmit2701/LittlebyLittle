@@ -7,6 +7,13 @@ import { parseDuration, normalise } from './parser.js';
 
 // ---------- clock helpers (minutes since midnight) ----------
 export const toMin = (hhmm) => { const [h, m] = String(hhmm).split(':').map(Number); return h * 60 + (m || 0); };
+/** Bedtime in minutes; times before 6am mean after midnight ("00:30" → 24:30). */
+export const bedMin = (hhmm) => { const m = toMin(hhmm); return m < 6 * 60 ? m + 24 * 60 : m; };
+/** Your bedtime for a date: Friday and Saturday nights can be later. */
+export const bedFor = (settings, date) => {
+  const wd = new Date(`${date}T12:00:00`).getDay();
+  return (wd === 5 || wd === 6) && settings.bedWeekend ? settings.bedWeekend : (settings.bed || '22:30');
+};
 export const toHHMM = (min) => `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 
 const TIME = String.raw`(?:noon|midday|midnight|half\s+(?:past\s+)?\d{1,2}|\d{1,2}(?::\d{2}|\.\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?)`;
@@ -76,8 +83,8 @@ const DURATION_ONLY = /^(?:about|around|roughly|maybe|probably|approx(?:imately)
 function splitItems(chunk, kind) {
   // small things and fun ideas are usually listed: "buy oats, call the bank and reply to Sam"
   let parts = kind === 'small' || kind === 'fun'
-    ? chunk.split(/\s*(?:,|;|\.|\n|\band\s+(?:also\s+)?|\bplus\b|\balso\b)\s*/i)
-    : chunk.split(new RegExp(String.raw`\s*(?:;|\.|\n|,\s*(?:and\s+)?(?:then\s+)?|\band\s+then\b|\band\s+also\b|\band\s+(?=(?:${VERBS})\b))\s*`, 'i'));
+    ? chunk.split(/\s*(?:,|;|\.(?!\d)|\n|\band\s+(?:also\s+)?|\bplus\b|\balso\b)\s*/i)
+    : chunk.split(new RegExp(String.raw`\s*(?:;|\.(?!\d)|\n|,\s*(?:and\s+)?(?:then\s+)?|\band\s+then\b|\band\s+also\b|\band\s+(?=(?:${VERBS})\b))\s*`, 'i'));
   parts = parts.map((p) => p.trim()).filter(Boolean);
   // "the portfolio reflection, about 2 hours": the time belongs to the job before it
   const merged = [];
@@ -187,7 +194,7 @@ export function freeSlots(from, to, busy, gap = 15) {
  */
 export function planDay({ wake = '06:30', bed = '22:30', now = null, busy = [], items = [], chunks = [], habits = [], lighter = false }) {
   const start = Math.max(toMin(wake), now == null ? 0 : Math.ceil(now / 5) * 5);
-  const end = toMin(bed);
+  const end = bedMin(bed);
   const WIND = 30; // the wind-down before bed is protected for everything
   let slots = freeSlots(start, end - WIND, busy);
   const blocks = busy.map((b) => ({ start: b.from, end: b.to, type: 'busy', label: b.label, kind: 'busy' }));

@@ -6,7 +6,7 @@
 // `db` = { read(key) → rows, write(key, rows) }. In production these are key-checked database functions.
 import { defaultState, uid } from './lib/store.js';
 import { plan as planTasks, buildChunks, chunkLabel } from './lib/scheduler.js';
-import { planDay, toMin, toHHMM } from './lib/briefing.js';
+import { planDay, toMin, toHHMM, bedFor } from './lib/briefing.js';
 import * as D from './lib/dates.js';
 import {
   AREAS, upgradeHabit, isScheduled, habitMark, habitStreak, gymStreak, calStreak, bodySeries, range,
@@ -48,8 +48,8 @@ function buildState(rows) {
   return s;
 }
 
-const usual = (s) => ({
-  wake: s.settings.wake || '06:30', bed: s.settings.bed || '22:30',
+const usual = (s, date) => ({
+  wake: s.settings.wake || '06:30', bed: date ? bedFor(s.settings, date) : (s.settings.bed || '22:30'),
   workStart: s.settings.workStart || '08:00', workEnd: s.settings.workEnd || '17:00',
   workDays: s.settings.workDays || [1, 2, 3, 4, 5],
 });
@@ -82,12 +82,12 @@ function pickDate(args, today) {
 // ---------- tools ----------
 
 function describeDay({ state: s, today, nowMin, tz }, date) {
-  const u = usual(s);
+  const u = usual(s, date);
   const v = s.days[date] || {};
   const lines = [];
   const workDay = u.workDays.includes(D.weekday(date));
   lines.push(`Date: ${fmtDate(date, today)}${date === today ? `, time now ${toHHMM(nowMin)} (${tz})` : ''}.`);
-  lines.push(`Usual day: up ${u.wake}, bed ${u.bed}, work ${u.workStart}–${u.workEnd} on ${u.workDays.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}. ${workDay ? 'This is a usual work day.' : 'Not a usual work day.'}`);
+  lines.push(`Usual day: up ${u.wake}, bed ${u.bed}${s.settings.bedWeekend ? ` (Fri and Sat: ${s.settings.bedWeekend})` : ''}, work ${u.workStart}–${u.workEnd} on ${u.workDays.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}. ${workDay ? 'This is a usual work day.' : 'Not a usual work day.'}`);
   const ch = chunksOn(s, date);
   lines.push(ch.length ? `Task chunks planned for this day:\n${ch.map(({ t, c }) => `- ${t.name} · ${chunkLabel(t, c)} (${c.minutes} min, task due ${D.fmtDay(t.deadline)})${c.done ? ' — done' : ''}`).join('\n')}` : 'No task chunks planned for this day.');
   const hs = habitsOn(s, date);
@@ -127,14 +127,15 @@ const KINDS = ['one', 'important', 'small', 'fun'];
 const DEFAULT_MIN = { one: 90, important: 45, small: 5, fun: 90 };
 const hhmm = (x, name) => {
   if (!/^\d{1,2}:\d{2}$/.test(String(x || ''))) throw new Error(`${name} must be HH:MM (24-hour)`);
-  return toMin(x);
+  const m = toMin(x);
+  return name === 'bed' && m < 6 * 60 ? m + 24 * 60 : m; // a bedtime after midnight
 };
 
 /** Turn the arguments into a plan, exactly as the app's "Plan my day" would. */
 function buildPlan(ctx, args) {
   const { state: s, today, nowMin } = ctx;
   const date = pickDate(args, today);
-  const u = usual(s);
+  const u = usual(s, date);
   const wake = args.wake || u.wake;
   const bed = args.bed || u.bed;
   hhmm(wake, 'wake'); hhmm(bed, 'bed');
@@ -231,6 +232,25 @@ const TOOLS = [
     annotations: { title: 'Add a task', readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: 'update_task',
+    description: 'Change an existing task: new deadline, total time, chunk size, priority or name; or remove it. Find it by name (matched loosely). Done chunks are kept when the time changes. Ask the user before removing a task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'The task name, or part of it' },
+        deadline: { type: 'string', description: 'New deadline, YYYY-MM-DD' },
+        minutes: { type: 'integer', description: 'New total effort in minutes' },
+        chunk_minutes: { type: 'integer', enum: [10, 30] },
+        priority: { type: 'string', enum: ['normal', 'high'] },
+        rename: { type: 'string', description: 'A new name' },
+        remove: { type: 'boolean', description: 'Remove the task completely (only after the user confirms)' },
+      },
+      required: ['task'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Change a task', readOnlyHint: false, destructiveHint: true },
+  },
+  {
     name: 'log_checkin',
     description: 'Log check-ins for a day: gym (went or not), calories (stayed under their limit or went over), weight in kg, body fat %.',
     inputSchema: {
@@ -324,6 +344,30 @@ async function callTool(name, args, { db, key, now }) {
     const dates = t.chunks.map((c) => c.date).filter(Boolean).sort();
     const left = t.chunks.filter((c) => !c.date).length;
     return `Added "${t.name}" (due ${D.fmtLong(deadline)}): ${t.chunks.length} chunks of up to ${size} min${dates.length ? `, from ${D.fmtDay(dates[0], today)} to ${D.fmtDay(dates[dates.length - 1], today)}` : ''}.${left ? ` ${left} chunk(s) don't fit before the deadline yet; the app offers to move the deadline or raise the daily limit.` : ' It finishes a day before the deadline.'}`;
+  }
+
+  if (name === 'update_task') {
+    const found = bestMatch(args.task, s.tasks.map((t) => ({ name: t.name, t })));
+    if (!found) return `Couldn't find a task called "${args.task}". Open tasks: ${s.tasks.filter((t) => t.chunks.some((c) => !c.done)).map((t) => t.name).join('; ') || 'none'}.`;
+    const t = found.t;
+    if (args.remove) {
+      await db.write(key, [{ kind: 'task', id: t.id, deleted: true }]);
+      return `Removed "${t.name}".`;
+    }
+    const changes = [];
+    if (args.deadline) { t.deadline = pickDate({ date: args.deadline }, today); changes.push(`deadline ${D.fmtLong(t.deadline)}`); }
+    if (args.rename) { t.name = String(args.rename).trim().slice(0, 120); changes.push(`renamed to "${t.name}"`); }
+    if (args.priority) { t.priority = args.priority === 'high' ? 'high' : 'normal'; changes.push(`${t.priority} priority`); }
+    const resplit = (args.minutes && +args.minutes !== t.totalMinutes) || (args.chunk_minutes && args.chunk_minutes !== t.chunkSize);
+    if (args.minutes) { const m = Math.round(+args.minutes); if (!(m > 0 && m <= 6000)) throw new Error('minutes must be between 1 and 6000'); t.totalMinutes = m; changes.push(`${m} minutes in total`); }
+    if (args.chunk_minutes) { t.chunkSize = args.chunk_minutes === 10 ? 10 : 30; changes.push(`${t.chunkSize}-minute chunks`); }
+    if (resplit) t.chunks = buildChunks(t.totalMinutes, t.chunkSize, t.chunks);
+    if (!changes.length) return 'Nothing to change.';
+    planTasks(s, today);
+    await db.write(key, [{ kind: 'task', id: t.id, data: cleanTask(t) }]);
+    const left = t.chunks.filter((c) => !c.done);
+    const dates = left.map((c) => c.date).filter(Boolean).sort();
+    return `Updated "${t.name}": ${changes.join(', ')}. ${left.length} chunk(s) left${dates.length ? `, planned ${D.fmtDay(dates[0], today)}${dates.length > 1 ? ` to ${D.fmtDay(dates[dates.length - 1], today)}` : ''}` : ''}${t.unplaced ? `; ${t.unplaced} don't fit before the deadline yet` : ''}.`;
   }
 
   if (name === 'log_checkin') {

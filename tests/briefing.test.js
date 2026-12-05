@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBriefing, planDay, readTime, toMin, freeSlots } from '../js/briefing.js';
+import { parseBriefing, planDay, readTime, toMin, freeSlots, bedFor } from '../js/briefing.js';
 
 const texts = (list) => list.map((x) => x.text);
 
@@ -108,4 +108,21 @@ test('nothing runs into the wind-down, even when planning late in the evening', 
   const { blocks } = planDay({ wake: '06:30', bed: '22:30', now: 20 * 60 + 5, items: [{ id: 'a', kind: 'one', text: 'Paper', minutes: 120 }] });
   const one = blocks.find((b) => b.kind === 'one');
   assert.ok(one.end <= toMin('22:00'), `One Thing ends ${one.end}`);
+});
+
+test('weekend bedtime, including after midnight', () => {
+  const settings = { bed: '22:30', bedWeekend: '00:30' };
+  assert.equal(bedFor(settings, '2026-12-05'), '00:30'); // Saturday
+  assert.equal(bedFor(settings, '2026-12-06'), '22:30'); // Sunday (work tomorrow)
+  const { blocks } = planDay({ wake: '08:00', bed: '00:30', now: 22 * 60, items: [{ id: 'a', kind: 'one', text: 'Paper', minutes: 90 }] });
+  const one = blocks.find((b) => b.kind === 'one');
+  assert.ok(one.start >= 22 * 60 && one.end <= 24 * 60, `${one.start}-${one.end}`);
+  assert.equal(blocks.find((b) => b.kind === 'wind').end, 24 * 60 + 30);
+});
+
+test('"an hour and a half" stays with its task, and a time after a comma attaches to it', () => {
+  const r = parseBriefing('Day off. Most important: posterior malleolus paper, about an hour and a half. Also important: finish portfolio reflections, an hour. For fun: one episode of a show.');
+  assert.deepEqual(r.one, [{ text: 'Posterior malleolus paper', minutes: 90 }]);
+  assert.deepEqual(r.important, [{ text: 'Finish portfolio reflections', minutes: 60 }]);
+  assert.deepEqual(r.fun.map((x) => x.text), ['One episode of a show']);
 });

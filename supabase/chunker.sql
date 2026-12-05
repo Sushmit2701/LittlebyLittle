@@ -166,6 +166,11 @@ begin
   on conflict (user_id, kind, id) do update
     set data = excluded.data, deleted = false, client_at = now();
   get diagnostics n = row_count;
+  -- removing a task: the row is kept but marked deleted, the same way the app syncs a deletion
+  update public.chunker_records c set data = null, deleted = true, client_at = now()
+    from jsonb_array_elements(p_rows) r
+   where (r->>'deleted')::boolean is true and r->>'kind' = 'task'
+     and c.user_id = uid and c.kind = 'task' and c.id = r->>'id';
   return n;
 end $$;
 revoke execute on function public.chunker_mcp_check(text) from public;

@@ -12,7 +12,7 @@ import { AREAS, AREA_ORDER, starterHabits, upgradeHabit, isScheduled, habitMark,
 import { renderProgress, pipCard } from './progress.js';
 import { renderPlanner, daySheet, shiftAnchor, checkins, dayList, inkTools } from './planner.js';
 import { mountInk } from './ink.js';
-import { parseBriefing, planDay, toMin, toHHMM } from './briefing.js';
+import { parseBriefing, planDay, toMin, toHHMM, bedMin, bedFor } from './briefing.js';
 
 let state = load();
 let today = D.todayStr();
@@ -642,6 +642,7 @@ function prefsSheet() {
         <div class="two">
           <label class="field small">Up at<input class="input" type="time" id="p-wake" data-day-pref="wake" value="${s.wake || '06:30'}"></label>
           <label class="field small">Bed at<input class="input" type="time" id="p-bed" data-day-pref="bed" value="${s.bed || '22:30'}"></label>
+          <label class="field small">Bed on Fri and Sat<input class="input" type="time" id="p-bedw" data-day-pref="bedWeekend" value="${s.bedWeekend || s.bed || '22:30'}"></label>
           <label class="field small">Work starts<input class="input" type="time" id="p-ws" data-day-pref="workStart" value="${s.workStart || '08:00'}"></label>
           <label class="field small">Work ends<input class="input" type="time" id="p-we" data-day-pref="workEnd" value="${s.workEnd || '17:00'}"></label>
         </div>
@@ -1305,7 +1306,7 @@ async function makeHealthKey() {
 const KIND_LABEL = { one: 'The One Thing', important: 'Also important', small: 'Small stuff', fun: 'Fun and chill' };
 const KIND_TINT = { one: 'pink', important: 'blue', small: 'amber', fun: 'violet' };
 const usualDay = () => ({
-  wake: state.settings.wake || '06:30', bed: state.settings.bed || '22:30',
+  wake: state.settings.wake || '06:30', bed: bedFor(state.settings, today),
   workStart: state.settings.workStart || '08:00', workEnd: state.settings.workEnd || '17:00',
   workDays: state.settings.workDays || [1, 2, 3, 4, 5],
 });
@@ -1447,6 +1448,202 @@ function timelineHtml(blocks, { preview = false } = {}) {
   }).join('')}</ol>`;
 }
 
+// ----- The day board: suggested times you can move around -----
+// From now until bedtime, on a time scale. Drag a block by its handle to move it, or its bottom edge
+// to change how long it takes; blocks after it slide along. Any block can be started at any time.
+
+const MOVABLE = ['item', 'chunk', 'habit', 'sweep'];
+const ppm = () => (window.matchMedia('(min-width: 900px)').matches ? 1.8 : 1.4); // pixels per minute
+const floor30 = (m) => Math.floor(m / 30) * 30;
+
+function boardWindow(plan) {
+  // always from now (to the half hour), so anything can move earlier, up to the present
+  const start = floor30(nowMin());
+  const end = Math.max(bedMin(plan.bed || '22:30'), start + 60);
+  return { start, end };
+}
+
+// things for today that aren't on the board: offered in a tray, one tap to add
+function boardTray(plan) {
+  const onBoard = new Set(plan.blocks.flatMap((b) => String(b.ref || '').split(',')));
+  const out = [];
+  for (const t of state.days[today]?.todos || []) if (!t.done && !onBoard.has(t.id)) out.push({ type: 'item', ref: t.id, label: t.text, kind: t.kind || 'important', minutes: t.minutes || 30 });
+  for (const { t, c } of todayChunks()) if (!c.done && !onBoard.has(c.id)) out.push({ type: 'chunk', ref: c.id, label: `${t.name} · ${chunkLabel(t, c).split(':')[0]}`, kind: 'chunk', minutes: c.minutes });
+  for (const h of habitsForDay(state, today)) if (!habitMark(h, today) && !onBoard.has(h.id)) out.push({ type: 'habit', ref: h.id, label: h.name, kind: 'habit', minutes: h.minutes });
+  // planned earlier today but not done yet
+  const { start } = boardWindow(plan);
+  plan.blocks.forEach((b, i) => { if (MOVABLE.includes(b.type) && b.end <= start && !blockDone(b)) out.push({ ...b, minutes: b.end - b.start, earlier: i }); });
+  return out;
+}
+
+const KIND_TINT_ALL = { one: 'pink', important: 'blue', small: 'amber', fun: 'violet', habit: 'green', chunk: 'pink', busy: 'muted', wind: 'muted' };
+
+function boardHtml(plan) {
+  const { start, end } = boardWindow(plan);
+  const k = ppm();
+  const y = (m) => Math.round((m - start) * k);
+  const now = nowMin();
+  const hours = [];
+  for (let h = Math.ceil(start / 60) * 60; h <= end; h += 60) hours.push(`<div class="b-hour" style="top:${y(h)}px"><span>${toHHMM(h)}</span></div>`);
+  const todos = state.days[today]?.todos || [];
+  const blocks = plan.blocks.map((b, i) => {
+    if (b.end <= start) return '';
+    const top = Math.max(0, y(b.start));
+    const h = Math.max(30, y(b.end) - top);
+    const done = blockDone(b);
+    const movable = MOVABLE.includes(b.type);
+    let tick = '';
+    if (b.type === 'item') tick = `<button class="tick sm" data-act="todo-toggle" data-date="${today}" data-id="${b.ref}" aria-pressed="${done}" aria-label="Done: ${esc(b.label)}">${CHECK}</button>`;
+    if (b.type === 'chunk') tick = `<button class="tick sm" data-act="tick" data-id="${b.ref}" aria-pressed="${done}" aria-label="Done: ${esc(b.label)}">${CHECK}</button>`;
+    if (b.type === 'habit') tick = `<button class="tick sm" data-act="habit-tick" data-id="${b.ref}" aria-pressed="${done}" aria-label="Done: ${esc(b.label)}">${CHECK}</button>`;
+    const sweep = b.type === 'sweep'
+      ? `<span class="b-sweep">${b.ref.split(',').map((id) => todos.find((t) => t.id === id)).filter(Boolean).map((t) => `<button class="mini-tick ${t.done ? 'on' : ''}" data-act="todo-toggle" data-date="${today}" data-id="${t.id}" aria-pressed="${!!t.done}">${t.done ? '✓ ' : ''}${esc(t.text)}</button>`).join('')}</span>` : '';
+    return `<div class="bk ${b.type} ${done ? 'is-done' : ''} ${b.start <= now && now < b.end ? 'is-now' : ''}" data-i="${i}" style="top:${top}px;height:${h}px;--c:var(--${KIND_TINT_ALL[b.kind] || 'blue'})">
+      ${movable ? `<span class="b-grip" data-grip="${i}" role="button" tabindex="0" aria-label="Move ${esc(b.label)}. Use the up and down arrow keys to move by 15 minutes."><svg viewBox="0 0 12 20" width="12" height="20" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="4" r="1.6"/><circle cx="9" cy="4" r="1.6"/><circle cx="3" cy="10" r="1.6"/><circle cx="9" cy="10" r="1.6"/><circle cx="3" cy="16" r="1.6"/><circle cx="9" cy="16" r="1.6"/></g></svg></span>` : ''}
+      <div class="b-main">
+        ${tick}
+        <div class="b-text"><span class="b-label ${done ? 'struck' : ''}">${b.type === 'sweep' ? 'Quick sweep' : esc(b.label)}</span>${b.kind === 'one' ? ' <span class="badge">One Thing</span>' : ''}
+          <span class="b-time">${toHHMM(b.start)}–${toHHMM(b.end)}</span>${sweep}</div>
+        ${movable && !done ? `<span class="b-actions"><button class="b-btn" data-act="block-timer" data-i="${i}" aria-label="Start a timer for ${esc(b.label)}">▶</button><button class="b-btn" data-act="block-remove" data-i="${i}" aria-label="Take ${esc(b.label)} off the board">×</button></span>` : ''}
+      </div>
+      ${movable ? `<span class="b-resize" data-resize="${i}" aria-hidden="true"></span>` : ''}
+    </div>`;
+  }).join('');
+  const nowLine = now >= start && now <= end ? `<div class="b-now" style="top:${y(now)}px"><span>now</span></div>` : '';
+  return `<div class="board" id="board" style="height:${y(end) + 8}px" data-start="${start}" data-end="${end}">${hours.join('')}${nowLine}${blocks}</div>`;
+}
+
+function trayHtml(plan) {
+  const tray = boardTray(plan);
+  if (!tray.length) return '';
+  return `<div class="tray"><p class="small muted">Not on the board${tray.some((x) => x.earlier != null) ? ' (including things from earlier today)' : ''}. Tap to add:</p>
+    <div class="row">${tray.map((x, i) => `<button class="chip" data-act="board-add" data-i="${i}" style="--c:var(--${KIND_TINT_ALL[x.kind] || 'blue'})">+ ${esc(x.label)}</button>`).join('')}</div></div>`;
+}
+
+// somewhere to put a block of `len` minutes, from now: the first gap that fits, otherwise the
+// biggest gap (shortened to fit), otherwise now. Returns { start, len, fit: 'full' | 'short' | 'none' }.
+function freeAt(plan, len) {
+  const { end } = boardWindow(plan);
+  const from = Math.ceil(nowMin() / 5) * 5;
+  const taken = plan.blocks.filter((b) => b.type !== 'wind' && b.end > from).map((b) => [b.start, b.end]).sort((x, y) => x[0] - y[0]);
+  const gaps = [];
+  let t = from;
+  for (const [a, b] of taken) { if (a - 5 > t) gaps.push([t, a - 5]); t = Math.max(t, b + 5); }
+  if (end - 30 > t) gaps.push([t, end - 30]); // keep the wind-down clear when we can
+  const fits = gaps.find(([a, b]) => b - a >= len);
+  if (fits) return { start: fits[0], len, fit: 'full' };
+  const big = gaps.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0]))[0];
+  if (big && big[1] - big[0] >= 15) return { start: big[0], len: big[1] - big[0], fit: 'short' };
+  return { start: from, len, fit: 'none' };
+}
+
+// after a block moves or grows, later blocks that now overlap slide down after it
+function settle(plan, moved) {
+  const m = plan.blocks[moved];
+  const end = bedMin(plan.bed || '22:30');
+  const later = plan.blocks.map((b, i) => [b, i]).filter(([b, i]) => i !== moved && MOVABLE.includes(b.type) && !blockDone(b) && b.start >= m.start).sort((x, y) => x[0].start - y[0].start);
+  let cur = m.end;
+  const offBoard = [];
+  for (const [b] of later) {
+    if (b.start < cur + 5 && b.end > m.start) {
+      const len = b.end - b.start;
+      b.start = cur + 5;
+      b.end = Math.min(b.start + len, end);
+      // no room left before bed: it goes back to the tray rather than piling on top
+      if (b.end - b.start < 15) { offBoard.push(b); continue; }
+    }
+    cur = Math.max(cur, b.end);
+  }
+  plan.blocks = plan.blocks.filter((b) => !offBoard.includes(b));
+  if (offBoard.length) setTimeout(() => toast(`No room before bed for ${offBoard.map((b) => (b.type === 'sweep' ? 'the quick sweep' : b.label)).join(', ')}. It’s in the tray.`), 1600);
+  plan.blocks.sort((a, b) => a.start - b.start || (a.type === 'busy' ? -1 : 1));
+}
+
+function saveBoard() {
+  const plan = state.days[today].plan;
+  plan.edited = new Date().toISOString();
+  persist();
+  render();
+}
+
+let drag = null;
+function startDrag(e, mode, i) {
+  const plan = state.days[today]?.plan;
+  const el = e.target.closest('.bk');
+  if (!plan || !el) return;
+  e.preventDefault();
+  const { start, end } = boardWindow(plan);
+  const b = plan.blocks[i];
+  drag = { mode, i, el, y0: e.clientY, s0: b.start, e0: b.end, start, end, k: ppm(), pointerId: e.pointerId };
+  el.classList.add('dragging');
+  document.body.classList.add('board-dragging');
+  window.getSelection?.()?.removeAllRanges();
+  document.body.dataset.inking = '1'; // don't redraw mid-drag if something syncs in
+  e.target.setPointerCapture?.(e.pointerId);
+}
+function moveDrag(e) {
+  if (!drag) return;
+  e.preventDefault();
+  const plan = state.days[today].plan;
+  const b = plan.blocks[drag.i];
+  const dm = Math.round((e.clientY - drag.y0) / drag.k / 5) * 5;
+  const len = drag.e0 - drag.s0;
+  if (drag.mode === 'move') {
+    b.start = Math.min(Math.max(drag.s0 + dm, drag.start), drag.end - len);
+    b.end = b.start + len;
+  } else {
+    b.end = Math.min(Math.max(drag.e0 + dm, b.start + 5), drag.end);
+  }
+  const y = (m) => Math.round((m - drag.start) * drag.k);
+  drag.el.style.top = `${Math.max(0, y(b.start))}px`;
+  drag.el.style.height = `${Math.max(30, y(b.end) - y(b.start))}px`;
+  const tl = drag.el.querySelector('.b-time');
+  if (tl) tl.textContent = `${toHHMM(b.start)}–${toHHMM(b.end)}`;
+  // keep the dragged block in view
+  if (e.clientY < 90) window.scrollBy(0, -12);
+  else if (e.clientY > window.innerHeight - 120) window.scrollBy(0, 12);
+}
+function endDrag() {
+  if (!drag) return;
+  const plan = state.days[today].plan;
+  const { i } = drag;
+  const b = plan.blocks[i];
+  const changed = b.start !== drag.s0 || b.end !== drag.e0;
+  drag.el.classList.remove('dragging');
+  document.body.classList.remove('board-dragging');
+  delete document.body.dataset.inking;
+  drag = null;
+  if (!changed) return;
+  settle(plan, i);
+  saveBoard();
+  toast(`${b.type === 'sweep' ? 'Quick sweep' : b.label}: ${toHHMM(b.start)}–${toHHMM(b.end)}.`);
+}
+document.addEventListener('pointerdown', (e) => {
+  const g = e.target.closest('[data-grip]');
+  const r = e.target.closest('[data-resize]');
+  if (g) startDrag(e, 'move', +g.dataset.grip);
+  else if (r) startDrag(e, 'resize', +r.dataset.resize);
+});
+document.addEventListener('pointermove', moveDrag, { passive: false });
+document.addEventListener('pointerup', endDrag);
+document.addEventListener('pointercancel', endDrag);
+// keyboard: arrow keys move a block by 15 minutes
+document.addEventListener('keydown', (e) => {
+  const g = e.target.closest?.('[data-grip]');
+  if (!g || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+  e.preventDefault();
+  const plan = state.days[today].plan;
+  const i = +g.dataset.grip;
+  const b = plan.blocks[i];
+  const { start, end } = boardWindow(plan);
+  const len = b.end - b.start;
+  b.start = Math.min(Math.max(b.start + (e.key === 'ArrowUp' ? -15 : 15), start), end - len);
+  b.end = b.start + len;
+  settle(plan, i);
+  saveBoard();
+  document.querySelector(`[data-grip="${plan.blocks.indexOf(b)}"]`)?.focus();
+});
+
 /** Today's plan card, or the invitation to make one. */
 function planCard() {
   const plan = state.days[today]?.plan;
@@ -1462,10 +1659,11 @@ function planCard() {
   const left = plan.blocks.filter((b) => ['item', 'chunk', 'habit', 'sweep'].includes(b.type));
   const done = left.filter((b) => blockDone(b)).length;
   return `<section class="card plan-card">
-    <div class="section-head"><div><p class="eyebrow">Your plan${plan.via === 'claude' ? ' from Claude' : ''} · ${done} of ${left.length} done</p></div>
+    <div class="section-head"><div><p class="eyebrow">Your plan${plan.via === 'claude' ? ' from Claude' : ''} · ${done} of ${left.length} done</p>
+      <p class="small muted">Suggested times only. Start anything whenever you like, and drag ⠿ to move things around.</p></div>
       <button class="btn-text" data-act="brief-replan">Re-plan</button></div>
-    ${timelineHtml(plan.blocks)}
-    ${plan.later?.length ? `<p class="small muted">Not today, and that’s fine: ${esc(plan.later.join(', '))}. They’ll be offered again tomorrow if they matter.</p>` : ''}
+    ${boardHtml(plan)}
+    ${trayHtml(plan)}
   </section>`;
 }
 
@@ -1682,6 +1880,28 @@ const actions = {
       items: p.items.map((id) => todos.find((t) => t.id === id)).filter((t) => t && !t.done).map((t) => ({ id: t.id, kind: t.kind, text: t.text, minutes: t.minutes })),
     };
     briefSheet();
+  },
+  'block-remove'(el) {
+    const plan = state.days[today]?.plan;
+    const b = plan?.blocks[+el.dataset.i];
+    if (!b) return;
+    plan.blocks.splice(+el.dataset.i, 1);
+    saveBoard();
+    toast(`${b.type === 'sweep' ? 'Quick sweep' : b.label} is off the board. It’s in the tray below if you want it back.`);
+  },
+  'board-add'(el) {
+    const plan = state.days[today]?.plan;
+    const x = boardTray(plan)[+el.dataset.i];
+    if (!x) return;
+    if (x.earlier != null) plan.blocks.splice(x.earlier, 1); // moving something from earlier today
+    const want = Math.max(5, Math.min(x.minutes || 30, 180));
+    const { start, len, fit } = freeAt(plan, want);
+    plan.blocks.push({ start, end: start + len, type: x.type, ref: x.ref, label: x.label, kind: x.kind });
+    plan.blocks.sort((a, b) => a.start - b.start || (a.type === 'busy' ? -1 : 1));
+    saveBoard();
+    toast(fit === 'full' ? `${x.label}: ${toHHMM(start)}. Drag it wherever suits you.`
+      : fit === 'short' ? `${x.label}: ${toHHMM(start)}, shortened to ${len} min to fit. Stretch it or move things around.`
+        : `No free gap tonight, so ${x.label} sits on top at ${toHHMM(start)}. Drag it where you like.`);
   },
   'block-timer'(el) {
     const bl = state.days[today]?.plan?.blocks[+el.dataset.i];

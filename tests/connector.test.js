@@ -16,7 +16,11 @@ function fakeDb() {
     rows,
     check: async (k) => { if (k !== KEY) throw new Error('Unknown connector key'); return true; },
     read: async (k) => { if (k !== KEY) throw new Error('Unknown connector key'); return [...rows.values()]; },
-    write: async (k, list) => { if (k !== KEY) throw new Error('Unknown connector key'); for (const r of list) rows.set(`${r.kind}:${r.id}`, JSON.parse(JSON.stringify(r))); return list.length; },
+    write: async (k, list) => {
+      if (k !== KEY) throw new Error('Unknown connector key');
+      for (const r of list) { if (r.deleted) rows.delete(`${r.kind}:${r.id}`); else rows.set(`${r.kind}:${r.id}`, JSON.parse(JSON.stringify(r))); }
+      return list.length;
+    },
   };
 }
 
@@ -49,7 +53,7 @@ test('speaks MCP: initialize, notifications, tools/list', async () => {
   assert.ok(init.body.result.instructions.includes('One Thing'));
   assert.equal((await call(db, 'notifications/initialized')).status, 202);
   const list = await call(db, 'tools/list');
-  assert.deepEqual(list.body.result.tools.map((t) => t.name), ['get_day', 'preview_day_plan', 'save_day_plan', 'add_task', 'log_checkin', 'mark_done', 'get_progress']);
+  assert.deepEqual(list.body.result.tools.map((t) => t.name), ['get_day', 'preview_day_plan', 'save_day_plan', 'add_task', 'update_task', 'log_checkin', 'mark_done', 'get_progress']);
   for (const t of list.body.result.tools) assert.equal(t.inputSchema.type, 'object');
 });
 
@@ -127,4 +131,16 @@ test('bad input comes back as a friendly tool error, not a crash', async () => {
   const r = await tool(db, 'save_day_plan', { items: [{ text: 'x', kind: 'urgent' }] });
   assert.equal(r.isError, true);
   assert.match(r.content[0].text, /kind must be one of/);
+});
+
+test('change a task: deadline, time, and removing it', async () => {
+  const db = fakeDb();
+  seed(db);
+  const moved = (await tool(db, 'update_task', { task: 'audit', deadline: '2026-12-14', minutes: 90 })).content[0].text;
+  assert.match(moved, /Updated "Shoulder audit": deadline Monday 14 December, 90 minutes in total\. 3 chunk\(s\) left/);
+  assert.equal(db.rows.get('task:audit').data.chunks.length, 3);
+  assert.equal(db.rows.get('task:audit').data.deadline, '2026-12-14');
+  assert.match((await tool(db, 'update_task', { task: 'nonexistent thing' })).content[0].text, /Couldn't find/);
+  assert.match((await tool(db, 'update_task', { task: 'shoulder', remove: true })).content[0].text, /Removed "Shoulder audit"/);
+  assert.ok(!db.rows.has('task:audit'));
 });

@@ -626,3 +626,44 @@ body:has(.timer-bar:not([hidden])) .view { padding-bottom: calc(200px + env(safe
 .tl-title.has-tick { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
 .tl-text { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-top: 4px; min-width: 0; }
 .tl-title.has-tick ~ .btn-text, .tl-title.has-tick ~ p { margin-left: 40px; }
+
+/* ----- The day board: drag blocks to move them ----- */
+.board { position: relative; margin: 8px 0 4px 52px; }
+.b-hour { position: absolute; left: -52px; right: 0; height: 0; border-top: 1px dashed var(--line); }
+.b-hour span { position: absolute; left: 0; top: -9px; font-size: .74rem; font-weight: 800; color: var(--muted); font-variant-numeric: tabular-nums; }
+.b-now { position: absolute; left: -10px; right: 0; height: 0; border-top: 2px solid var(--blue); z-index: 3; pointer-events: none; }
+.b-now::before { content: ""; position: absolute; left: -5px; top: -6px; width: 10px; height: 10px; border-radius: 50%; background: var(--blue); }
+.b-now span { position: absolute; right: 4px; top: -18px; font-size: .68rem; font-weight: 800; color: var(--blue); }
+.bk {
+  position: absolute; left: 0; right: 0; display: flex; align-items: stretch; gap: 4px; overflow: hidden;
+  background: var(--clay); box-shadow: var(--raise-sm), inset 4px 0 0 var(--c); border-radius: 14px; padding: 4px 8px 4px 6px;
+  transition: box-shadow .15s;
+}
+.bk.busy, .bk.wind { background: var(--well); box-shadow: var(--inset-sm); padding-left: 12px; }
+.bk.busy .b-label, .bk.wind .b-label { color: var(--muted); font-weight: 700; }
+.bk.is-done { opacity: .6; }
+.bk.is-now { box-shadow: var(--raise-sm), inset 4px 0 0 var(--c), 0 0 0 2px var(--c); }
+.bk.dragging { z-index: 5; box-shadow: 0 14px 30px var(--lo), inset 4px 0 0 var(--c), 0 0 0 2px var(--c); opacity: .96; transition: none; }
+.b-grip { flex: none; width: 26px; display: grid; place-items: center; color: var(--muted); cursor: grab; touch-action: none; border-radius: 8px; }
+.b-grip:hover, .b-grip:focus-visible { color: var(--ink); background: var(--well); }
+.dragging .b-grip { cursor: grabbing; }
+.b-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 8px; padding-top: 1px; }
+.b-main .tick.sm { width: 26px; height: 26px; flex: none; }
+.b-main .tick.sm::after { inset: 6px; }
+.b-main .tick.sm svg { width: 13px; height: 13px; }
+.b-text { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: .93rem; line-height: 1.3; }
+.b-label { font-weight: 800; overflow-wrap: anywhere; }
+.b-time { font-size: .76rem; color: var(--muted); font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.b-actions { display: flex; gap: 4px; flex: none; }
+.b-btn { width: 30px; height: 26px; border: 0; border-radius: 9px; background: var(--well); color: var(--c); font-weight: 800; cursor: pointer; box-shadow: var(--inset-sm); }
+.b-btn:last-child { color: var(--muted); }
+.b-resize { position: absolute; left: 30%; right: 30%; bottom: 0; height: 10px; cursor: ns-resize; touch-action: none; }
+.b-resize::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 28px; height: 3px; margin-left: -14px; border-radius: 3px; background: var(--muted); opacity: .45; }
+.b-sweep { display: flex; flex-wrap: wrap; gap: 4px; width: 100%; }
+.mini-tick { border: 0; border-radius: 99px; padding: 2px 9px; font-size: .76rem; font-weight: 700; background: var(--well); color: var(--ink); cursor: pointer; box-shadow: var(--inset-sm); }
+.mini-tick.on { background: var(--c); color: #fff; box-shadow: none; }
+.tray { display: grid; gap: 8px; margin-top: 10px; }
+.tray .chip { box-shadow: var(--raise-sm), inset 3px 0 0 var(--c); }
+@media (min-width: 900px) { .board { margin-left: 60px; } .b-hour { left: -60px; } }
+.board { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+body.board-dragging, body.board-dragging * { -webkit-user-select: none !important; user-select: none !important; cursor: grabbing; }
