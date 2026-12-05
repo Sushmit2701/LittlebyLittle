@@ -4,7 +4,7 @@
 // The server code is server.bundle.js from this repository, pinned to an exact commit so it can't change.
 // To update: edit server.js (or the app's js/ files), run `node scripts/build-connector.mjs`, commit and
 // push, then change the commit id below and redeploy with JWT checks off.
-import { handleHttp } from 'https://cdn.jsdelivr.net/gh/Sushmit2701/LittlebyLittle@63f9ac043f874d383b73fadd579e763ea230a09e/supabase/functions/chunker-mcp/server.bundle.js';
+import { handleHttp } from 'https://cdn.jsdelivr.net/gh/Sushmit2701/LittlebyLittle@db05192efd80e287f1e829f9a9bae7b1ab5543b8/supabase/functions/chunker-mcp/server.bundle.js';
 
 const BASE = Deno.env.get('SUPABASE_URL')!;
 // the public key is enough: the database functions only accept a valid connector key
