@@ -29,6 +29,8 @@ function upgrade() {
   state.days ||= {};
   state.body ||= {};
   state.habits.forEach((h) => upgradeHabit(h, today));
+  // the Claude connector plans in your time zone, so "today" is your today
+  try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; if (tz && state.settings.timeZone !== tz) state.settings.timeZone = tz; } catch { /* optional */ }
   if (!state.settings.startersAdded) {
     for (const h of starterHabits(today)) if (!state.habits.some((x) => x.id === h.id)) state.habits.push(h);
     state.settings.startersAdded = true;
@@ -646,6 +648,7 @@ function prefsSheet() {
         <div class="days">${WEEK.map((d) => `<button type="button" class="chip" data-act="pref-workday" data-v="${d}" aria-pressed="${(s.workDays || [1, 2, 3, 4, 5]).includes(d)}">${SHORT_DAY[d]}</button>`).join('')}</div>
         <p class="small muted">Work days. On these, work is pencilled in unless you say “day off”.</p>
       </div>
+      <div class="stack" style="gap:8px"><span class="field">Plan with Claude</span><button class="btn btn-sm" data-act="claude-setup" style="justify-self:start">Talk to Claude, and it plans your day here</button></div>
       <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">Weight and body fat from Apple Health</button></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
@@ -1249,6 +1252,43 @@ function healthSheet(key) {
       <p class="small muted">The apikey is the app’s public key, the same one built into the app. Your Health key is the private part: it only lets something add weight and body fat to your account, nothing else.</p>
     </div>`);
 }
+// ----- Claude connector: talk to Claude, and it plans your day here -----
+const CONNECTOR_BASE = 'https://tghjhzjelcdtrxckpodl.supabase.co/functions/v1/chunker-mcp/';
+function claudeSheet(key) {
+  const st = Cloud.getStatus();
+  const copy = (label, value) => `<div class="copy-row"><span class="small muted">${label}</span><code>${esc(value)}</code><button class="btn btn-sm" data-act="copy" data-v="${esc(value)}">Copy</button></div>`;
+  if (!st.signedIn) {
+    openSheet(`${sheetHead('Plan with Claude')}
+      <p>Talk to Claude in the Claude app, the way you’d talk to a friend, and it plans your day right here: the timeline, to-dos, tasks, gym, calories and weight.</p>
+      <div class="note note-warm"><p>Sign in to sync first (Settings → Sync across devices). Claude reaches your planner through your sync account.</p></div>`);
+    return;
+  }
+  openSheet(`${sheetHead('Plan with Claude')}
+    <div class="stack health-steps">
+      <p>Talk to Claude in the Claude app (typing, dictation or voice mode). Claude reads your day here, suggests a plan, and saves it once you’re happy. It shows up on all your devices within seconds.</p>
+      ${key ? `<div class="note"><p><b>Your connector link</b> is below. It contains a private key and is shown once, so copy it into Claude now. Making a new link stops the old one working.</p></div>
+        ${copy('Link', CONNECTOR_BASE + key)}` : `<button class="btn btn-primary" data-act="claude-key">Make my connector link</button>`}
+      <ol class="steps">
+        <li>Open Claude (easiest on <b>claude.ai</b> in Safari or the Mac app) → <b>Settings → Connectors → Add custom connector</b>.</li>
+        <li>Name: <i>Daily Chunker</i>. URL: paste the link. Then <b>Add</b>. It then works in the Claude app on your iPhone and iPad too.</li>
+        <li>In a chat, make sure Daily Chunker is switched on (the tools or connectors menu under the message box).</li>
+        <li>Try: <i>“Morning! At work 8 till 5. Most important is the audit data, also email the rota coordinator, buy oats, and I want to watch a film tonight.”</i></li>
+      </ol>
+      <p class="small muted">Claude can read and change only your Daily Chunker planner: your day, tasks, habits, check-ins and weight. It can’t see Bibliophile or change your settings. Claude asks before saving a plan, and you can switch the connector off in Claude at any time.</p>
+    </div>`);
+}
+async function makeClaudeKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const key = 'chk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    await Cloud.rpc('chunker_set_mcp_key', { p_key: key });
+    await Cloud.syncNow(); // make sure Claude sees everything that's on this device
+    claudeSheet(key);
+  } catch (e) {
+    toast(/function|not find|PGRST202/i.test(e.message) ? 'The connector isn’t set up in Supabase yet.' : e.message);
+  }
+}
+
 async function makeHealthKey() {
   const bytes = crypto.getRandomValues(new Uint8Array(24));
   const key = 'chk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -1415,14 +1455,14 @@ function planCard() {
     return `<section class="card brief-card">
       <div><p class="eyebrow">${hour < 12 ? 'Good morning' : 'Your day'}</p>
         <h2>${hour < 12 ? 'What does today hold?' : 'Want a plan for the rest of today?'}</h2>
-        <p class="muted small">Say it in 30 seconds. I’ll suggest a calm plan around it.</p></div>
+        <p class="muted small">Say it in 30 seconds. I’ll suggest a calm plan around it.${Cloud.getStatus().signedIn ? ' Or just tell Claude, and it appears here.' : ''}</p></div>
       <button class="btn btn-primary" data-act="brief-start">${MIC}<span>Plan my day</span></button>
     </section>`;
   }
   const left = plan.blocks.filter((b) => ['item', 'chunk', 'habit', 'sweep'].includes(b.type));
   const done = left.filter((b) => blockDone(b)).length;
   return `<section class="card plan-card">
-    <div class="section-head"><div><p class="eyebrow">Your plan · ${done} of ${left.length} done</p></div>
+    <div class="section-head"><div><p class="eyebrow">Your plan${plan.via === 'claude' ? ' from Claude' : ''} · ${done} of ${left.length} done</p></div>
       <button class="btn-text" data-act="brief-replan">Re-plan</button></div>
     ${timelineHtml(plan.blocks)}
     ${plan.later?.length ? `<p class="small muted">Not today, and that’s fine: ${esc(plan.later.join(', '))}. They’ll be offered again tomorrow if they matter.</p>` : ''}
@@ -1680,6 +1720,8 @@ const actions = {
   'log-body'() { bodySheet(); },
   'health-setup'() { healthSheet(); },
   'health-key'() { makeHealthKey(); },
+  'claude-setup'() { claudeSheet(); },
+  'claude-key'() { makeClaudeKey(); },
   copy(el) {
     const v = el.dataset.v;
     navigator.clipboard?.writeText(v).then(() => toast('Copied.')).catch(() => toast('Press and hold the text to copy it.'));

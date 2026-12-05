@@ -23,6 +23,26 @@ python3 -m http.server 8080
 
 Then open http://localhost:8080. Run the tests with `npm test` (Node 20 or newer, no packages to install).
 
+## Plan with Claude (the easiest way)
+
+Talk to Claude in the Claude app (typing, dictation or voice mode) and it plans your day in Daily Chunker. No special phrases and no API key; it uses your normal Claude.
+
+**Set up once (needs sync switched on):**
+1. In Daily Chunker: **Settings → Plan with Claude → Make my connector link**, and copy the link.
+2. In Claude (easiest on claude.ai or the Mac app): **Settings → Connectors → Add custom connector**. Name it *Daily Chunker*, paste the link and add it. It then works in the Claude iPhone and iPad apps too.
+3. In a chat, check Daily Chunker is switched on in the tools/connectors menu, then just talk:
+   *"Morning! Theatre 8 till 6. Main thing is the audit data, also email the rota coordinator, buy oats, and I want to watch a film tonight."*
+
+**What Claude can do** (it asks before saving a plan):
+- **Read your day:** chunks due, habits, to-dos, unfinished things, gym this week, calories and weight.
+- **Suggest a plan** using the app's own rules, change it as you talk ("move the email to lunch", "make it lighter"), then **save** it. The timeline appears on Today on all your devices within seconds.
+- **Add tasks** with deadlines (the app splits them into chunks), **log** gym, calories, weight and body fat, and **tick things off** ("I made the bed and did the audit chunk").
+- **Tell you how it's going:** streaks, Pip's camp, the week's gym count.
+
+**Privacy:** the link's private key lets Claude read and change only your Daily Chunker planner. It can't see Bibliophile or change your settings, and the key is stored only as a fingerprint. Making a new link stops the old one.
+
+**How it's built:** `supabase/functions/chunker-mcp/` is a small MCP server running as a Supabase Edge Function. It reuses the app's own code (`js/briefing.js`, `js/scheduler.js`, `js/life.js` …), bundled by `node scripts/build-connector.mjs`, and talks to the database only through key-checked functions in `supabase/chunker.sql`.
+
 ## Plan my day (morning briefing)
 
 Tap **Plan my day** on Today and talk for 30 seconds (the mic button, or your keyboard's dictation key). For example:
@@ -124,7 +144,8 @@ Paste an Anthropic API key in Settings and dictation is read by Claude, and chun
 | `js/ics.js` | Calendar file export |
 | `js/ai.js` | Optional Claude calls |
 | `js/cloud.js`, `js/sync-merge.js`, `js/cloud-config.js` | Optional sign-in and sync (Supabase) |
-| `supabase/chunker.sql` | The sync table, its security rules and the Apple Health hook |
+| `supabase/chunker.sql` | The sync table, its security rules, the Apple Health hook and the Claude connector's key-checked functions |
+| `supabase/functions/chunker-mcp/` | The Claude connector (MCP server) |
 | `js/life.js`, `js/progress.js`, `js/pip.js` | Habits, streaks, check-ins, Progress and Pip |
 | `js/planner.js`, `js/ink.js` | The Planner and Apple Pencil writing |
 | `js/store.js`, `js/dates.js` | Saved data and date helpers |
