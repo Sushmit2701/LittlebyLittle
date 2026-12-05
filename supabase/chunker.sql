@@ -97,3 +97,80 @@ begin
 end $$;
 revoke execute on function public.chunker_log_body(text, text, text, text) from public;
 grant execute on function public.chunker_log_body(text, text, text, text) to anon, authenticated;
+
+-- =====================================================================
+-- Claude connector: talk to Claude, and Claude plans your day in Daily Chunker.
+-- The app makes a private "connector key" and stores only its fingerprint here. The connector
+-- (the chunker-mcp edge function) sends the key with every request; these functions check it and
+-- only ever read or write that person's Daily Chunker rows. Settings can't be changed this way.
+-- =====================================================================
+
+create table if not exists public.chunker_mcp_keys (
+  user_id    uuid primary key references auth.users (id) on delete cascade,
+  key_hash   text not null unique,
+  created_at timestamptz not null default now()
+);
+alter table public.chunker_mcp_keys enable row level security;
+revoke all on public.chunker_mcp_keys from anon, authenticated;
+
+create or replace function public.chunker_set_mcp_key(p_key text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  if char_length(coalesce(p_key, '')) < 44 then raise exception 'That key is too short'; end if;
+  insert into public.chunker_mcp_keys (user_id, key_hash)
+  values (auth.uid(), encode(extensions.digest(p_key, 'sha256'), 'hex'))
+  on conflict (user_id) do update set key_hash = excluded.key_hash, created_at = now();
+end $$;
+revoke execute on function public.chunker_set_mcp_key(text) from public, anon;
+grant execute on function public.chunker_set_mcp_key(text) to authenticated;
+
+create or replace function public.chunker_mcp_user(p_key text) returns uuid
+language plpgsql stable security definer set search_path = '' as $$
+declare uid uuid;
+begin
+  select user_id into uid from public.chunker_mcp_keys
+   where key_hash = encode(extensions.digest(coalesce(p_key, ''), 'sha256'), 'hex');
+  if uid is null then raise exception 'Unknown connector key'; end if;
+  return uid;
+end $$;
+revoke execute on function public.chunker_mcp_user(text) from public, anon, authenticated;
+
+create or replace function public.chunker_mcp_check(p_key text) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform public.chunker_mcp_user(p_key);
+  return true;
+end $$;
+
+create or replace function public.chunker_mcp_read(p_key text)
+returns table (kind text, id text, data jsonb)
+language plpgsql stable security definer set search_path = '' as $$
+declare uid uuid := public.chunker_mcp_user(p_key);
+begin
+  return query select r.kind, r.id, r.data from public.chunker_records r
+   where r.user_id = uid and not r.deleted and r.data is not null;
+end $$;
+
+create or replace function public.chunker_mcp_write(p_key text, p_rows jsonb) returns integer
+language plpgsql security definer set search_path = '' as $$
+declare
+  uid uuid := public.chunker_mcp_user(p_key);
+  n integer;
+begin
+  if jsonb_typeof(p_rows) <> 'array' or jsonb_array_length(p_rows) > 50 then raise exception 'Send up to 50 rows'; end if;
+  insert into public.chunker_records (user_id, kind, id, data, deleted, client_at)
+  select uid, r->>'kind', r->>'id', r->'data', false, now()
+    from jsonb_array_elements(p_rows) r
+   where r->>'kind' in ('task', 'habit', 'day', 'body') and jsonb_typeof(r->'data') = 'object'
+  on conflict (user_id, kind, id) do update
+    set data = excluded.data, deleted = false, client_at = now();
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.chunker_mcp_check(text) from public;
+revoke execute on function public.chunker_mcp_read(text) from public;
+revoke execute on function public.chunker_mcp_write(text, jsonb) from public;
+grant execute on function public.chunker_mcp_check(text) to anon, authenticated;
+grant execute on function public.chunker_mcp_read(text) to anon, authenticated;
+grant execute on function public.chunker_mcp_write(text, jsonb) to anon, authenticated;
