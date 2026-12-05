@@ -103,3 +103,9 @@ test('fun keeps its evening slot even when habits would fill the evening', () =>
   assert.ok(blocks.some((b) => b.kind === 'fun'), 'fun is planned');
   assert.ok(!later.some((x) => x.text === 'Film'));
 });
+
+test('nothing runs into the wind-down, even when planning late in the evening', () => {
+  const { blocks } = planDay({ wake: '06:30', bed: '22:30', now: 20 * 60 + 5, items: [{ id: 'a', kind: 'one', text: 'Paper', minutes: 120 }] });
+  const one = blocks.find((b) => b.kind === 'one');
+  assert.ok(one.end <= toMin('22:00'), `One Thing ends ${one.end}`);
+});

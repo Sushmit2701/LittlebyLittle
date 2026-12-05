@@ -188,7 +188,8 @@ export function freeSlots(from, to, busy, gap = 15) {
 export function planDay({ wake = '06:30', bed = '22:30', now = null, busy = [], items = [], chunks = [], habits = [], lighter = false }) {
   const start = Math.max(toMin(wake), now == null ? 0 : Math.ceil(now / 5) * 5);
   const end = toMin(bed);
-  let slots = freeSlots(start, end, busy);
+  const WIND = 30; // the wind-down before bed is protected for everything
+  let slots = freeSlots(start, end - WIND, busy);
   const blocks = busy.map((b) => ({ start: b.from, end: b.to, type: 'busy', label: b.label, kind: 'busy' }));
   const later = [];
   const BREATHE = 10;
@@ -243,7 +244,6 @@ export function planDay({ wake = '06:30', bed = '22:30', now = null, busy = [], 
     place(c.minutes, { type: 'chunk', ref: c.id, label: c.text, kind: 'chunk', item: { ...c, kind: 'chunk' } }, { min: Math.min(c.minutes, 10) });
   });
   // 5. fun is protected: it gets its evening slot, before a 30-minute wind-down, ahead of the extras
-  slots = slots.map(([a, b]) => [a, Math.min(b, end - 30)]).filter(([a, b]) => b - a >= 10);
   for (const it of byKind('fun')) {
     const got = take(it.minutes, { min: Math.min(it.minutes, 30), latest: true });
     if (got) used -= got[1] - got[0]; // rest isn't work: fun never counts against the day's limit
@@ -259,7 +259,7 @@ export function planDay({ wake = '06:30', bed = '22:30', now = null, busy = [], 
   }
   // 7. other habits for today
   for (const h of habits.filter((x) => !x.wake)) place(h.minutes, { type: 'habit', ref: h.id, label: h.text, kind: 'habit' }, { min: Math.min(h.minutes, 10) });
-  blocks.push({ start: end - 30, end, type: 'wind', label: 'Wind down', kind: 'wind' });
+  blocks.push({ start: end - WIND, end, type: 'wind', label: 'Wind down', kind: 'wind' });
   blocks.forEach((b) => delete b.typeTag);
   blocks.sort((a, b) => a.start - b.start || (a.type === 'busy' ? -1 : 1));
   return { blocks, later };
