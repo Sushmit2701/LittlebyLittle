@@ -6,12 +6,13 @@ import {
 } from './scheduler.js';
 import { parseDictation } from './parser.js';
 import { buildICS, deliverICS } from './ics.js';
-import { aiParse, aiSteps } from './ai.js';
+import { aiParse, aiSteps, aiBriefing } from './ai.js';
 import * as Cloud from './cloud.js';
 import { AREAS, AREA_ORDER, starterHabits, upgradeHabit, isScheduled, habitMark, gymStreak } from './life.js';
 import { renderProgress, pipCard } from './progress.js';
 import { renderPlanner, daySheet, shiftAnchor, checkins, dayList, inkTools } from './planner.js';
 import { mountInk } from './ink.js';
+import { parseBriefing, planDay, toMin, toHHMM } from './briefing.js';
 
 let state = load();
 let today = D.todayStr();
@@ -244,11 +245,12 @@ function renderToday() {
       ${ring(done, total)}
     </section>
     ${notice}
+    ${planCard()}
     <section class="card checkin" aria-label="Today's check-in">
       <div><p class="eyebrow">Check-in</p><p class="small muted">${gymLine()}</p></div>
       ${checkins(state, today, state.settings.calMax || 1800)}
     </section>
-    ${list}
+    ${state.days[today]?.plan && items.length + habits.length ? `<details class="all-ticks"><summary>Everything for today</summary>${list}</details>` : list}
     ${roomNote}
     ${pipCard(ctx())}
     ${open ? `<button class="btn btn-block" data-act="export-today">Add today’s chunks to calendar</button>` : ''}
@@ -432,20 +434,21 @@ function submitDraft(i) {
 }
 
 let rec = null;
-function toggleMic() {
+function toggleMic(boxId = 'dictation') {
   if (ui.listening && rec) { rec.stop(); return; }
   try {
     rec = new SR();
     rec.lang = 'en-GB';
     rec.interimResults = true;
     rec.continuous = true;
-    const base = ($('#dictation')?.value || '').trimEnd();
+    const base = ($(`#${boxId}`)?.value || '').trimEnd();
     rec.onresult = (e) => {
       let txt = '';
       for (const r of e.results) txt += r[0].transcript;
-      ui.dictation = (base ? `${base} ` : '') + txt;
-      const ta = $('#dictation');
-      if (ta) ta.value = ui.dictation;
+      const value = (base ? `${base} ` : '') + txt;
+      if (boxId === 'dictation') ui.dictation = value; else if (ui.brief) ui.brief.text = value;
+      const ta = $(`#${boxId}`);
+      if (ta) ta.value = value;
     };
     rec.onerror = () => toast('The mic isn’t available here. The dictation key on your keyboard works too.');
     rec.onend = () => { ui.listening = false; const b = $('.mic'); if (b) b.setAttribute('aria-pressed', 'false'); };
@@ -492,6 +495,8 @@ function openSheet(html) {
 }
 function closeSheet() {
   $('#sheet').hidden = true;
+  ui.brief = null;
+  if (ui.listening && rec) rec.stop();
   $('#sheet').classList.remove('wide');
   ui.dayOpen = null;
   document.body.style.overflow = '';
@@ -630,6 +635,16 @@ function prefsSheet() {
       <div class="two">
         <label class="field">Calories: stay under<input class="input" type="number" inputmode="numeric" min="800" max="6000" step="50" id="p-cal" data-pref="calMax" value="${s.calMax || 1800}"></label>
         <label class="field">Gym sessions a week<select class="input" id="p-gym" data-pref="gymTarget">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.gymTarget || 3) === n ? 'selected' : ''}>${n} or more</option>`).join('')}</select></label>
+      </div>
+      <div class="stack" style="gap:8px"><span class="field">Your usual day <span class="small muted" style="font-weight:400">(the starting point for “Plan my day”)</span></span>
+        <div class="two">
+          <label class="field small">Up at<input class="input" type="time" id="p-wake" data-day-pref="wake" value="${s.wake || '06:30'}"></label>
+          <label class="field small">Bed at<input class="input" type="time" id="p-bed" data-day-pref="bed" value="${s.bed || '22:30'}"></label>
+          <label class="field small">Work starts<input class="input" type="time" id="p-ws" data-day-pref="workStart" value="${s.workStart || '08:00'}"></label>
+          <label class="field small">Work ends<input class="input" type="time" id="p-we" data-day-pref="workEnd" value="${s.workEnd || '17:00'}"></label>
+        </div>
+        <div class="days">${WEEK.map((d) => `<button type="button" class="chip" data-act="pref-workday" data-v="${d}" aria-pressed="${(s.workDays || [1, 2, 3, 4, 5]).includes(d)}">${SHORT_DAY[d]}</button>`).join('')}</div>
+        <p class="small muted">Work days. On these, work is pencilled in unless you say “day off”.</p>
       </div>
       <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">Weight and body fat from Apple Health</button></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
@@ -945,7 +960,7 @@ function drawTimer() {
   const bar = $('#timer-bar');
   if (!timer) { el.hidden = true; bar.hidden = true; return; }
   const f = timer.focus;
-  const style = tint(timer.kind === 'habit' ? timer.id : findChunk(timer.id).t?.id);
+  const style = timer.kind === 'todo' ? '--c:var(--pink)' : tint(timer.kind === 'habit' ? timer.id : findChunk(timer.id).t?.id);
   const { ms, frac } = face();
   const onBreak = f?.phase === 'break';
   const over = f?.phase === 'breakover';
@@ -1002,6 +1017,13 @@ function closeTimer() {
 }
 
 function markTimerDone() {
+  if (timer.kind === 'todo') {
+    for (const id of String(timer.id).split(',')) {
+      const t = (state.days[timer.date || today]?.todos || []).find((x) => x.id === id);
+      if (t) t.done = true;
+    }
+    return;
+  }
   if (timer.kind === 'habit') {
     const h = state.habits.find((x) => x.id === timer.id);
     if (h) { h.log = h.log || {}; h.log[today] = true; }
@@ -1015,7 +1037,7 @@ function markTimerDone() {
 function restoreTimer() {
   const t = state.timer;
   if (!t) return;
-  const exists = t.kind === 'habit' ? state.habits.some((h) => h.id === t.id) : findChunk(t.id).c && !findChunk(t.id).c.done;
+  const exists = t.kind === 'todo' ? true : t.kind === 'habit' ? state.habits.some((h) => h.id === t.id) : findChunk(t.id).c && !findChunk(t.id).c.done;
   if (!exists) { state.timer = null; persist(); return; }
   timer = t;
   keepAwake();
@@ -1238,6 +1260,235 @@ async function makeHealthKey() {
   }
 }
 
+// ---------- Morning briefing: say your day, get a plan ----------
+
+const KIND_LABEL = { one: 'The One Thing', important: 'Also important', small: 'Small stuff', fun: 'Fun and chill' };
+const KIND_TINT = { one: 'pink', important: 'blue', small: 'amber', fun: 'violet' };
+const usualDay = () => ({
+  wake: state.settings.wake || '06:30', bed: state.settings.bed || '22:30',
+  workStart: state.settings.workStart || '08:00', workEnd: state.settings.workEnd || '17:00',
+  workDays: state.settings.workDays || [1, 2, 3, 4, 5],
+});
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+
+// Unfinished important things from the last few days, offered again (never pushed).
+function carriedOver() {
+  const out = [];
+  for (let i = 1; i <= 3; i++) {
+    const d = D.addDays(today, -i);
+    for (const t of state.days[d]?.todos || []) {
+      if (!t.done && (t.kind === 'one' || t.kind === 'important') && !out.some((o) => o.text === t.text)) out.push({ text: t.text, minutes: t.minutes || 45, from: d });
+    }
+  }
+  return out;
+}
+
+function startBriefing() {
+  ui.brief = { step: 'say', text: '' };
+  briefSheet();
+}
+
+function briefSheet() {
+  const b = ui.brief;
+  if (!b) return;
+  const hour = new Date().getHours();
+  const title = hour < 12 ? 'Good morning' : hour < 17 ? 'Plan the rest of today' : 'Plan this evening';
+  if (b.step === 'say') {
+    const carry = carriedOver();
+    openSheet(`${sheetHead(title)}
+      <div class="stack">
+        <p class="lede">Tell me about today: your most important task, anything else important, small jobs, and something fun. I’ll suggest a plan, and you can change anything.</p>
+        <div class="dictate">
+          <textarea id="brief-text" class="input" placeholder="e.g. At work 8 till 5. Most important: finish the audit data. Also important: email the rota coordinator. Small stuff: buy oats, call the bank. For fun: watch a film.">${esc(b.text)}</textarea>
+          ${SR ? `<button class="mic" type="button" data-act="brief-mic" aria-pressed="${ui.listening}" aria-label="${ui.listening ? 'Stop listening' : 'Start listening'}">${MIC}</button>` : ''}
+        </div>
+        <p class="small muted">Handy phrases: <i>“most important…”, “also important…”, “small stuff…”, “for fun…”, “at work 8 till 5”, “day off”, “dentist at 5”</i>.${state.settings.aiKey ? ' With your Claude key, any wording works.' : ''}</p>
+        ${carry.length ? `<div class="note"><p>Still waiting from the last few days. Tap to add:</p><div class="row">${carry.map((c, i) => `<button class="chip" data-act="brief-carry" data-i="${i}">${esc(c.text)}</button>`).join('')}</div></div>` : ''}
+        <button class="btn btn-primary btn-block" data-act="brief-read" ${ui.busy ? 'disabled' : ''}>${ui.busy ? 'Reading…' : 'Make my plan'}</button>
+      </div>`);
+    $('#sheet').classList.add('wide');
+    return;
+  }
+  // review: what I heard, and the suggested day
+  const row = (it) => `<div class="brief-item" style="--c:var(--${KIND_TINT[it.kind]})">
+      <input class="input" data-brief-text="${it.id}" value="${esc(it.text)}" aria-label="Task">
+      <select class="input" data-brief-min="${it.id}" aria-label="How long">${[5, 10, 15, 20, 30, 45, 60, 90, 120, 180].map((m) => `<option value="${m}" ${+it.minutes === m ? 'selected' : ''}>${m < 60 ? `${m} min` : D.fmtMinutes(m)}</option>`).join('')}</select>
+      <select class="input" data-brief-kind="${it.id}" aria-label="Group">${Object.entries(KIND_LABEL).map(([k, l]) => `<option value="${k}" ${it.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <button class="x" data-act="brief-del" data-id="${it.id}" aria-label="Remove">×</button>
+    </div>`;
+  const groups = Object.keys(KIND_LABEL).map((k) => {
+    const list = b.items.filter((i) => i.kind === k);
+    return `<section class="brief-group" style="--c:var(--${KIND_TINT[k]})">
+      <div class="section-head"><h3><span class="area-dot"></span>${KIND_LABEL[k]}</h3><button class="btn-text" data-act="brief-add" data-v="${k}">+ Add</button></div>
+      ${list.map(row).join('') || `<p class="small muted">${k === 'one' ? 'Nothing yet. What would make today a good day if it were the only thing you did?' : 'Nothing here.'}</p>`}
+    </section>`;
+  }).join('');
+  const busyRows = b.busy.map((x, i) => `<div class="brief-item busy">
+      <input class="input" data-busy-label="${i}" value="${esc(x.label)}" aria-label="What">
+      <input class="input" type="time" data-busy-from="${i}" value="${toHHMM(x.from)}" aria-label="From">
+      <input class="input" type="time" data-busy-to="${i}" value="${toHHMM(x.to)}" aria-label="To">
+      <button class="x" data-act="busy-del" data-i="${i}" aria-label="Remove">×</button>
+    </div>`).join('');
+  const plan = suggestPlan();
+  openSheet(`${sheetHead('Your day')}
+    <div class="brief-cols">
+      <div class="stack">
+        <section class="brief-group">
+          <div class="section-head"><h3>Fixed times</h3><button class="btn-text" data-act="busy-add">+ Add</button></div>
+          <div class="two">
+            <label class="field small">Up at<input class="input" type="time" id="brief-wake" data-brief-wake value="${b.wake}"></label>
+            <label class="field small">Bed at<input class="input" type="time" id="brief-bed" data-brief-bed value="${b.bed}"></label>
+          </div>
+          ${busyRows || '<p class="small muted">Nothing fixed today.</p>'}
+        </section>
+        ${groups}
+      </div>
+      <div class="stack">
+        <div class="section-head"><h3>Suggested plan</h3>
+          <button class="chip" data-act="brief-lighter" aria-pressed="${!!b.lighter}">Lighter day</button></div>
+        <div id="brief-preview">${timelineHtml(plan.blocks, { preview: true })}
+          ${plan.later.length ? `<div class="note note-warm"><p>No room today, and that’s fine: ${esc(plan.later.map((x) => x.text || x.label).join(', '))}. ${b.lighter ? '' : 'Try “Lighter day” or move something.'}</p></div>` : ''}</div>
+        <button class="btn btn-primary btn-block" data-act="brief-go">Let’s go</button>
+        <button class="btn-text" data-act="brief-again">Say it again</button>
+      </div>
+    </div>`);
+  $('#sheet').classList.add('wide');
+}
+
+// what the planner needs for today: your briefing, plus today's chunks and habits
+function suggestPlan(b = ui.brief) {
+  const chunks = todayChunks().filter(({ c }) => !c.done).map(({ t, c }) => ({ id: c.id, text: `${t.name} · ${chunkLabel(t, c).split(':')[0]}`, minutes: c.minutes }));
+  const funText = b.items.filter((i) => i.kind === 'fun').length;
+  const habits = habitsForDay(state, today).filter((h) => !habitMark(h, today))
+    .filter((h) => !(funText && h.area === 'fun')) // your fun plan already is your "something just for me"
+    .map((h) => ({ id: h.id, text: h.name, minutes: h.minutes, wake: /wake/i.test(h.after || '') }));
+  const now = nowMin();
+  return planDay({ wake: b.wake, bed: b.bed, now: now > toMin(b.wake) ? now : null, busy: b.busy, items: b.items, chunks, habits, lighter: b.lighter });
+}
+
+function blockDone(bl, d = today) {
+  if (bl.type === 'item') return !!(state.days[d]?.todos || []).find((t) => t.id === bl.ref)?.done;
+  if (bl.type === 'sweep') { const ids = bl.ref.split(','); const ts = (state.days[d]?.todos || []).filter((t) => ids.includes(t.id)); return ts.length > 0 && ts.every((t) => t.done); }
+  if (bl.type === 'chunk') return !!findChunk(bl.ref).c?.done;
+  if (bl.type === 'habit') { const h = state.habits.find((x) => x.id === bl.ref); return !!(h && habitMark(h, d)); }
+  return false;
+}
+
+function timelineHtml(blocks, { preview = false } = {}) {
+  const now = nowMin();
+  const nowIdx = preview ? -1 : blocks.findIndex((b) => b.start <= now && now < b.end && b.type !== 'wind');
+  const nextIdx = preview ? -1 : blocks.findIndex((b) => b.start > now);
+  const todos = state.days[today]?.todos || [];
+  return `<ol class="timeline">${blocks.map((bl, i) => {
+    const done = !preview && blockDone(bl);
+    const tintVar = bl.kind === 'one' ? 'pink' : bl.kind === 'important' ? 'blue' : bl.kind === 'small' ? 'amber' : bl.kind === 'fun' ? 'violet' : bl.kind === 'habit' ? 'green' : bl.kind === 'chunk' ? 'pink' : 'muted';
+    let tick = '';
+    if (!preview) {
+      if (bl.type === 'item') tick = `<button class="tick sm" data-act="todo-toggle" data-date="${today}" data-id="${bl.ref}" aria-pressed="${done}" aria-label="Done: ${esc(bl.label)}">${CHECK}</button>`;
+      if (bl.type === 'chunk') tick = `<button class="tick sm" data-act="tick" data-id="${bl.ref}" aria-pressed="${done}" aria-label="Done: ${esc(bl.label)}">${CHECK}</button>`;
+      if (bl.type === 'habit') tick = `<button class="tick sm" data-act="habit-tick" data-id="${bl.ref}" aria-pressed="${done}" aria-label="Done: ${esc(bl.label)}">${CHECK}</button>`;
+    }
+    const sweep = bl.type === 'sweep' && !preview
+      ? `<ul class="sweep">${bl.ref.split(',').map((id) => todos.find((t) => t.id === id)).filter(Boolean).map((t) => `<li><button class="tick sm" data-act="todo-toggle" data-date="${today}" data-id="${t.id}" aria-pressed="${!!t.done}" aria-label="${esc(t.text)}">${CHECK}</button><span class="${t.done ? 'struck' : ''}">${esc(t.text)}</span></li>`).join('')}</ul>` : '';
+    const label = bl.type === 'sweep' && !preview ? 'Quick sweep' : bl.label;
+    const canTime = !preview && !done && ['item', 'chunk', 'habit', 'sweep'].includes(bl.type);
+    return `<li class="tl ${bl.type} ${done ? 'is-done' : ''} ${i === nowIdx ? 'is-now' : ''}" style="--c:var(--${tintVar})">
+      <span class="tl-time">${toHHMM(bl.start)}<small>${toHHMM(bl.end)}</small></span>
+      <div class="tl-body">
+        <p class="tl-title ${tick ? 'has-tick' : ''}">${tick}<span class="tl-text"><span class="${done ? 'struck' : ''}">${esc(label)}</span>
+          ${i === nowIdx ? '<span class="now-pill">Now</span>' : i === nextIdx && nowIdx < 0 ? '<span class="now-pill next">Next</span>' : ''}
+          ${bl.kind === 'one' ? '<span class="badge">One Thing</span>' : ''}</span></p>
+        ${bl.kind === 'fun' ? '<p class="small muted">Guilt-free. You earned it.</p>' : ''}
+        ${bl.type === 'wind' ? '<p class="small muted">Screens down, lights low, tomorrow can wait.</p>' : ''}
+        ${sweep}
+        ${canTime ? `<button class="btn-text" data-act="block-timer" data-i="${i}">Start ${bl.end - bl.start}-minute timer</button>` : ''}
+      </div>
+    </li>`;
+  }).join('')}</ol>`;
+}
+
+/** Today's plan card, or the invitation to make one. */
+function planCard() {
+  const plan = state.days[today]?.plan;
+  if (!plan) {
+    const hour = new Date().getHours();
+    return `<section class="card brief-card">
+      <div><p class="eyebrow">${hour < 12 ? 'Good morning' : 'Your day'}</p>
+        <h2>${hour < 12 ? 'What does today hold?' : 'Want a plan for the rest of today?'}</h2>
+        <p class="muted small">Say it in 30 seconds. I’ll suggest a calm plan around it.</p></div>
+      <button class="btn btn-primary" data-act="brief-start">${MIC}<span>Plan my day</span></button>
+    </section>`;
+  }
+  const left = plan.blocks.filter((b) => ['item', 'chunk', 'habit', 'sweep'].includes(b.type));
+  const done = left.filter((b) => blockDone(b)).length;
+  return `<section class="card plan-card">
+    <div class="section-head"><div><p class="eyebrow">Your plan · ${done} of ${left.length} done</p></div>
+      <button class="btn-text" data-act="brief-replan">Re-plan</button></div>
+    ${timelineHtml(plan.blocks)}
+    ${plan.later?.length ? `<p class="small muted">Not today, and that’s fine: ${esc(plan.later.join(', '))}. They’ll be offered again tomorrow if they matter.</p>` : ''}
+  </section>`;
+}
+
+async function readBriefing() {
+  const b = ui.brief;
+  const text = ($('#brief-text')?.value || b.text || '').trim();
+  b.text = text;
+  if (!text) return toast('Say or type a little about your day first.');
+  const u = usualDay();
+  let parsed = null;
+  if (state.settings.aiKey) {
+    ui.busy = true; briefSheet();
+    try {
+      const r = await aiBriefing(state.settings.aiKey, text, u);
+      parsed = { ...r, busy: r.busy.map((x) => ({ label: x.label, from: toMin(x.from), to: toMin(x.to) })).filter((x) => x.to > x.from) };
+      for (const k of ['one', 'important', 'small', 'fun']) parsed[k] = parsed[k].map((x) => ({ text: x.text, minutes: x.minutes || { one: 90, important: 45, small: 5, fun: 90 }[k] }));
+    } catch { toast('Couldn’t reach Claude, so the built-in reader was used.'); }
+    ui.busy = false;
+  }
+  parsed ||= parseBriefing(text, u);
+  // on a usual work day, work is assumed unless you said otherwise
+  if (!parsed.dayOff && !parsed.busy.some((x) => /work|theatre|clinic|shift/i.test(x.label)) && u.workDays.includes(D.weekday(today))) {
+    parsed.busy.unshift({ label: 'Work', from: toMin(u.workStart), to: toMin(u.workEnd), assumed: true });
+  }
+  b.busy = parsed.busy;
+  b.items = [];
+  for (const k of ['one', 'important', 'small', 'fun']) for (const it of parsed[k]) b.items.push({ id: uid(), kind: k, text: it.text, minutes: it.minutes });
+  for (const c of b.carry || []) if (!b.items.some((i) => i.text === c.text)) b.items.push({ id: uid(), kind: b.items.some((i) => i.kind === 'one') ? 'important' : 'one', text: c.text, minutes: c.minutes });
+  b.wake = u.wake;
+  b.bed = u.bed;
+  b.step = 'review';
+  briefSheet();
+}
+
+function refreshPreview() {
+  const box = $('#brief-preview');
+  if (!box) return;
+  const plan = suggestPlan();
+  box.innerHTML = `${timelineHtml(plan.blocks, { preview: true })}${plan.later.length ? `<div class="note note-warm"><p>No room today, and that’s fine: ${esc(plan.later.map((x) => x.text || x.label).join(', '))}.</p></div>` : ''}`;
+}
+
+function commitBriefing() {
+  const b = ui.brief;
+  const plan = suggestPlan();
+  const dd = day(today);
+  // the briefing's tasks become today's to-dos (so they show in the Planner too); earlier ones stay
+  const planned = new Set((dd.plan?.items || []));
+  const keep = (dd.todos || []).filter((t) => !planned.has(t.id) || t.done);
+  const fresh = b.items.filter((i) => i.text.trim()).map((i) => ({ id: i.id, text: i.text.trim(), done: !!keep.find((t) => t.id === i.id)?.done, kind: i.kind, minutes: +i.minutes }));
+  dd.todos = [...keep.filter((t) => !fresh.some((f) => f.id === t.id)), ...fresh];
+  dd.plan = {
+    at: new Date().toISOString(), wake: b.wake, bed: b.bed, busy: b.busy, lighter: !!b.lighter,
+    items: fresh.map((f) => f.id), text: b.text,
+    blocks: plan.blocks.map(({ start, end, type, ref, label, kind }) => ({ start, end, type, ref, label, kind })),
+    later: plan.later.map((x) => x.text || x.label).filter(Boolean),
+  };
+  persist();
+  ui.brief = null;
+  closeSheet();
+  pipHop();
+  toast(fresh.some((f) => f.kind === 'one') ? 'Planned. Start with your One Thing. Everything else is handled.' : 'Planned. Everything else is handled.');
+}
+
 function afterDayChange(d) {
   if (!refreshDayViews(d) || ui.dayOpen) render();
 }
@@ -1365,6 +1616,42 @@ const actions = {
     afterDayChange(d);
   },
   'open-day'(el) { openDay(el.dataset.date); },
+  'brief-start'() { startBriefing(); },
+  'brief-mic'() { toggleMic('brief-text'); },
+  'brief-carry'(el) {
+    const c = carriedOver()[+el.dataset.i];
+    ui.brief.text = $('#brief-text')?.value || ui.brief.text;
+    ui.brief.carry = [...(ui.brief.carry || []), c];
+    el.setAttribute('aria-pressed', 'true');
+    toast(`Added “${c.text}”.`);
+  },
+  'brief-read'() { readBriefing(); },
+  'brief-again'() { ui.brief.step = 'say'; briefSheet(); },
+  'brief-add'(el) { ui.brief.items.push({ id: uid(), kind: el.dataset.v, text: '', minutes: { one: 90, important: 45, small: 5, fun: 90 }[el.dataset.v] }); briefSheet(); setTimeout(() => $(`[data-brief-text="${ui.brief.items[ui.brief.items.length - 1].id}"]`)?.focus(), 0); },
+  'brief-del'(el) { ui.brief.items = ui.brief.items.filter((i) => i.id !== el.dataset.id); briefSheet(); },
+  'busy-add'() { ui.brief.busy.push({ label: 'Busy', from: 12 * 60, to: 13 * 60 }); briefSheet(); },
+  'busy-del'(el) { ui.brief.busy.splice(+el.dataset.i, 1); briefSheet(); },
+  'brief-lighter'() { ui.brief.lighter = !ui.brief.lighter; briefSheet(); },
+  'brief-go'() { commitBriefing(); },
+  'brief-replan'() {
+    const p = state.days[today]?.plan;
+    if (!p) return startBriefing();
+    const todos = state.days[today]?.todos || [];
+    ui.brief = {
+      step: 'review', text: p.text || '', wake: p.wake, bed: p.bed, busy: p.busy.map((x) => ({ ...x })), lighter: p.lighter,
+      items: p.items.map((id) => todos.find((t) => t.id === id)).filter((t) => t && !t.done).map((t) => ({ id: t.id, kind: t.kind, text: t.text, minutes: t.minutes })),
+    };
+    briefSheet();
+  },
+  'block-timer'(el) {
+    const bl = state.days[today]?.plan?.blocks[+el.dataset.i];
+    if (!bl) return;
+    const minutes = Math.max(5, bl.end - bl.start);
+    if (bl.type === 'chunk') { const { t, c } = findChunk(bl.ref); if (c) startTimer({ id: c.id, kind: 'chunk', title: t.name, sub: chunkLabel(t, c), minutes }); return; }
+    if (bl.type === 'habit') { const h = state.habits.find((x) => x.id === bl.ref); if (h) startTimer({ id: h.id, kind: 'habit', title: h.name, sub: 'Habit', minutes }); return; }
+    startTimer({ id: bl.ref, kind: 'todo', title: bl.type === 'sweep' ? 'Quick sweep' : bl.label, sub: bl.kind === 'one' ? 'Your One Thing' : bl.type === 'sweep' ? bl.label.replace(/^Quick sweep:\s*/, '') : 'From your plan', minutes });
+    timer.date = today;
+  },
   'planner-view'(el) {
     ui.planner.view = el.dataset.v;
     try { localStorage.setItem('chunker:planner-view', ui.planner.view); } catch { /* optional */ }
@@ -1535,6 +1822,12 @@ const actions = {
     closeSheet();
     toast('Habit removed.');
   },
+  'pref-workday'(el) {
+    const d = +el.dataset.v;
+    const list = state.settings.workDays || [1, 2, 3, 4, 5];
+    setPref('workDays', list.includes(d) ? list.filter((x) => x !== d) : [...list, d], false);
+    prefsSheet();
+  },
   'pref-time'(el) { setPref('preferredTime', el.dataset.v, false); prefsSheet(); },
   'pref-chunk'(el) { setPref('defaultChunk', +el.dataset.v, false); prefsSheet(); },
   'pref-theme'(el) { setPref('theme', el.dataset.v, false); applyTheme(); prefsSheet(); },
@@ -1602,6 +1895,12 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.id === 'dictation') { ui.dictation = el.value; return; }
+  if (ui.brief) {
+    if (el.id === 'brief-text') { ui.brief.text = el.value; return; }
+    const it = (id) => ui.brief.items.find((i) => i.id === id);
+    if (el.dataset.briefText) { it(el.dataset.briefText).text = el.value; return; }
+    if (el.dataset.busyLabel != null) { ui.brief.busy[+el.dataset.busyLabel].label = el.value; return; }
+  }
   if (el.dataset.notes) {
     const d = el.dataset.notes;
     day(d).notes = el.value;
@@ -1634,11 +1933,25 @@ document.addEventListener('change', (e) => {
   // a picked deadline or total time may answer the draft's question, so redraw it
   const draft = el.closest('[data-draft]');
   if (draft && (el.name === 'deadline' || el.name === 'minutes')) { render(); return; }
+  if (ui.brief && ui.brief.step === 'review') {
+    const it = (id) => ui.brief.items.find((i) => i.id === id);
+    let touched = true;
+    if (el.dataset.briefMin) it(el.dataset.briefMin).minutes = +el.value;
+    else if (el.dataset.briefKind) { it(el.dataset.briefKind).kind = el.value; briefSheet(); return; }
+    else if (el.dataset.busyFrom != null && el.value) ui.brief.busy[+el.dataset.busyFrom].from = toMin(el.value);
+    else if (el.dataset.busyTo != null && el.value) ui.brief.busy[+el.dataset.busyTo].to = toMin(el.value);
+    else if (el.hasAttribute('data-brief-wake') && el.value) ui.brief.wake = el.value;
+    else if (el.hasAttribute('data-brief-bed') && el.value) ui.brief.bed = el.value;
+    else if (el.dataset.briefText || el.dataset.busyLabel != null) { /* typed text: preview below */ }
+    else touched = false;
+    if (touched) { refreshPreview(); return; }
+  }
   if (el.dataset.pref === 'calMax' && +el.value >= 800) { setPref('calMax', Math.round(+el.value), false); toast('Calorie limit saved.'); }
   if (el.dataset.pref === 'gymTarget') { setPref('gymTarget', +el.value, false); toast('Gym target saved.'); }
   if (el.dataset.pref === 'dailyLimit') { setPref('dailyLimit', +el.value); toast('Daily limit saved. The plan has been rebalanced.'); }
   if (el.dataset.pref === 'aiKey') { setPref('aiKey', el.value.trim(), false); toast(el.value.trim() ? 'Key saved on this phone.' : 'Key removed.'); }
   if (el.dataset.focus) { focusSetting(el); redrawFocus(); return; }
+  if (el.dataset.dayPref && el.value) { setPref(el.dataset.dayPref, el.value, false); return; }
   if (el.dataset.slot && el.value) { state.settings.slotTimes[el.dataset.slot] = el.value; persist(); }
 });
 

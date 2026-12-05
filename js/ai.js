@@ -79,3 +79,30 @@ export async function aiSteps(key, taskName, count, minutesEach) {
   const steps = out.steps.map((s) => String(s).trim()).filter(Boolean);
   return steps.length === count ? steps : null;
 }
+
+const ITEM = { type: 'object', properties: { text: { type: 'string' }, minutes: { type: ['integer', 'null'] } }, required: ['text', 'minutes'], additionalProperties: false };
+const BRIEFING_SCHEMA = {
+  type: 'object',
+  properties: {
+    dayOff: { type: 'boolean' },
+    busy: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, from: { type: 'string' }, to: { type: 'string' } }, required: ['label', 'from', 'to'], additionalProperties: false } },
+    one: { type: 'array', items: ITEM },
+    important: { type: 'array', items: ITEM },
+    small: { type: 'array', items: ITEM },
+    fun: { type: 'array', items: ITEM },
+  },
+  required: ['dayOff', 'busy', 'one', 'important', 'small', 'fun'],
+  additionalProperties: false,
+};
+
+/** Read a rambling morning briefing. Times come back as HH:MM (24-hour). */
+export async function aiBriefing(key, text, usual) {
+  const system =
+    'You read a busy UK hospital doctor\'s spoken morning briefing and sort it for a day planner. ' +
+    '"one": the single most important task (at most one). "important": up to three other important tasks. ' +
+    '"small": quick errands of a few minutes. "fun": things to do for fun or to relax. ' +
+    '"busy": fixed commitments with times (work, theatre, clinic, on call, appointments), 24-hour HH:MM. ' +
+    'Keep each task short, starting with a verb, in the person\'s own words. minutes: only if they said how long, else null. ' +
+    `If they say they are at work without times, use ${usual.workStart}-${usual.workEnd}. dayOff: true only if they say so.`;
+  return ask(key, system, text, BRIEFING_SCHEMA);
+}

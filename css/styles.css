@@ -579,3 +579,50 @@ body:has(.timer-bar:not([hidden])) .view { padding-bottom: calc(200px + env(safe
 .md-top { flex-wrap: nowrap; gap: 2px; }
 .md-icons { display: flex; flex: none; }
 @media (max-width: 600px) { .ic { width: 6px; height: 6px; margin-left: 2px; } .md-num { font-size: .8rem; } }
+
+/* ----- Morning briefing and the day's plan ----- */
+.brief-card { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 16px; }
+.brief-card h2 { margin-top: 4px; }
+.brief-card .btn svg { width: 20px; height: 20px; }
+.brief-cols { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 26px; align-items: start; }
+@media (max-width: 760px) { .brief-cols { grid-template-columns: 1fr; } }
+.brief-group { display: grid; gap: 10px; }
+.brief-group h3 { display: flex; align-items: center; }
+.brief-item { display: grid; grid-template-columns: minmax(0, 1fr) 92px 140px 32px; gap: 8px; align-items: center; }
+.brief-item.busy { grid-template-columns: minmax(0, 1fr) 124px 124px 32px; }
+.brief-item .input { min-height: 44px; padding: 8px 12px; font-size: .95rem; }
+.brief-item > .input:first-child { box-shadow: var(--inset), inset 4px 0 0 var(--c); }
+.brief-item.busy > .input:first-child { box-shadow: var(--inset); }
+@media (max-width: 520px) {
+  .brief-item { grid-template-columns: 1fr 1fr 32px; }
+  .brief-item > .input:first-child { grid-column: 1 / -1; }
+  .brief-item.busy { grid-template-columns: 1fr 1fr 32px; }
+}
+#brief-text { min-height: 150px; }
+
+.plan-card { display: grid; gap: 10px; }
+.timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.tl { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 12px; padding: 10px 12px; border-radius: 16px; position: relative; }
+.tl::before { content: ""; position: absolute; left: 66px; top: 14px; bottom: 14px; width: 3px; border-radius: 3px; background: var(--c); opacity: .85; }
+.tl.busy { background: var(--well); box-shadow: var(--inset-sm); }
+.tl.busy::before, .tl.wind::before { background: var(--muted); opacity: .4; }
+.tl.is-now { background: var(--clay); box-shadow: var(--raise-sm), inset 0 0 0 2px var(--c); }
+.tl.is-done { opacity: .62; }
+.tl-time { font-variant-numeric: tabular-nums; font-weight: 800; font-size: .92rem; display: grid; line-height: 1.2; }
+.tl-time small { color: var(--muted); font-weight: 600; font-size: .78rem; }
+.tl-body { padding-left: 12px; display: grid; gap: 4px; min-width: 0; }
+.tl-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 700; overflow-wrap: anywhere; }
+.tl-title .tick.sm { flex: none; }
+.tl .btn-text { justify-self: start; min-height: 32px; font-size: .88rem; color: var(--c); }
+.now-pill { font-size: .72rem; font-weight: 800; padding: 3px 9px; border-radius: 99px; color: #fff; background: var(--c); }
+.now-pill.next { background: var(--well); color: var(--c); box-shadow: var(--inset-sm); }
+.sweep { list-style: none; padding: 0; margin: 2px 0 0; display: grid; gap: 6px; }
+.sweep li { display: flex; gap: 10px; align-items: center; font-size: .95rem; }
+.all-ticks summary { cursor: pointer; font-weight: 800; color: var(--muted); padding: 6px 2px; list-style: none; }
+.all-ticks summary::before { content: "▸ "; }
+.all-ticks[open] summary::before { content: "▾ "; }
+.all-ticks[open] > .items { margin-top: 12px; }
+.tl-title { display: block; }
+.tl-title.has-tick { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: start; }
+.tl-text { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-top: 4px; min-width: 0; }
+.tl-title.has-tick ~ .btn-text, .tl-title.has-tick ~ p { margin-left: 40px; }

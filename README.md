@@ -23,6 +23,20 @@ python3 -m http.server 8080
 
 Then open http://localhost:8080. Run the tests with `npm test` (Node 20 or newer, no packages to install).
 
+## Plan my day (morning briefing)
+
+Tap **Plan my day** on Today and talk for 30 seconds (the mic button, or your keyboard's dictation key). For example:
+
+> *"At work 8 till 5, dentist at 5:30. Most important: finish the audit data. Also important: email the rota coordinator. Small stuff: buy oats, call the bank and reply to Sam. For fun I want to watch a film."*
+
+- It sorts what you said into **the One Thing**, **also important**, **small stuff**, **fun and chill**, and **fixed times**. Handy phrases: *most important…, also important…, small stuff…, for fun…, at work 8 till 5, day off, dentist at 5*. With a Claude key in Settings, any wording works.
+- On your usual work days, work is pencilled in automatically unless you say "day off" (Settings → Your usual day).
+- You get a **suggested plan** around your fixed times. Your One Thing goes first, in the earliest long stretch. Important jobs and today's chunks follow, and small jobs are batched into one **quick sweep**. Fun is protected in the evening and never counts against the day. There's a wind-down before bed, and the day is never packed full. Today's habits fit into what's left.
+- Change anything before you start: edit, move between groups, change how long, add or remove fixed times, or tap **Lighter day**. Then tap **Let's go**.
+- Today then shows your day as a timeline with **Now** and **Next**, ticks and a timer for each block. **Re-plan** at any time: it starts from now and keeps what's done.
+- Anything that didn't fit is listed kindly ("Not today, and that's fine"), and unfinished important things are offered again in the next few mornings.
+- Later, your calendar events can feed into the plan automatically (see the roadmap).
+
 ## Planner, habits and Progress
 
 Built for iPad (a sidebar and wide pages), and it works on iPhone and Mac too.
@@ -119,7 +133,7 @@ Paste an Anthropic API key in Settings and dictation is read by Claude, and chun
 
 ## Roadmap (not built yet)
 
-- Google Calendar two-way sync.
+- Calendar sync for the morning plan: read today's events (Apple Calendar via a Shortcut, or Google) and write the plan back.
 - Fuller AI task breakdown.
 - Voice-only quick add from the home screen.
 - A gentle morning notification showing today's chunk.
