@@ -68,7 +68,8 @@ Built for iPad (a sidebar and wide pages), and it works on iPhone and Mac too.
 - Each day also has typed notes (iPad's Scribble works there too), its own to-dos, the day's chunks and habits to tick, and the gym and calorie check-ins.
 
 **Habits, the Atomic Habits way (systems, not goals)**
-- Five areas: Home, Health, Work, Study and Fun. Starter habits: make my bed after waking, laundry and a 1-hour tidy on Saturdays, a 10-minute walk or stretch, clear one admin task on weekdays, 20 minutes of my course, and something just for me. Edit or replace any of them.
+- Five areas: Home, Health, Work, Study and Fun. No ready-made habits: only what you add shows up.
+- **Anytime habits** (e.g. a course you do every few days) have no fixed days: they never appear by themselves, wait in Today's tray to be added when you choose, and Progress shows sessions and days since you last did one.
 - Each habit has an identity line (*"I keep a calm home"*), an optional *after I…* to stack it on an existing routine, and a **2-minute version** that always counts.
 - **Never miss twice:** one missed day never breaks a streak; two in a row do. Today never counts as missed while it's still today.
 

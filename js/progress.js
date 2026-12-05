@@ -1,7 +1,7 @@
 // Progress: Pip's mountain, the gym and calorie systems, weight and body fat, and every habit's boxes.
 import { addDays, weekStart, fmtDay, fromStr } from './dates.js';
 import {
-  AREAS, AREA_ORDER, habitStreak, habitRate, heatmap, gymStreak, gymWeeks, calStreak,
+  AREAS, AREA_ORDER, habitStreak, habitRate, heatmap, gymStreak, gymWeeks, calStreak, isAnytime, anytimeStats,
   bodySeries, range, consistency, campFor, CAMPS, votes,
 } from './life.js';
 import { pipScene } from './pip.js';
@@ -112,6 +112,15 @@ export function renderProgress({ state, today, esc, tint }) {
     return `<section class="area-block" style="--c:var(--${AREAS[a].tint})">
       <div class="section-head"><h2><span class="area-dot"></span>${AREAS[a].label}</h2></div>
       <div class="habit-grid">${hs.map((h) => {
+        if (isAnytime(h)) {
+          const a = anytimeStats(h, today, 30);
+          return `<button class="card habit-card" data-act="open-habit" data-id="${h.id}" style="${tint(h.id)}">
+            <div class="task-top"><span class="task-name">${esc(h.name)}</span><span class="streak-chip">${plural(a.recent, 'session')}</span></div>
+            ${h.identity ? `<p class="identity">“${esc(h.identity)}”</p>` : ''}
+            ${heat(h, today)}
+            <p class="task-meta"><span>Anytime · ${a.last ? `last done ${a.daysSince === 0 ? 'today' : a.daysSince === 1 ? 'yesterday' : `${a.daysSince} days ago`}` : 'not done yet'}</span><span>in the last 30 days</span></p>
+          </button>`;
+        }
         const r = habitRate(h, today, 28);
         const st = habitStreak(h, today);
         return `<button class="card habit-card" data-act="open-habit" data-id="${h.id}" style="${tint(h.id)}">

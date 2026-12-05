@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultState } from '../js/store.js';
 import { addDays } from '../js/dates.js';
 import {
-  starterHabits, habitStreak, gymStreak, calStreak, consistency, bodySeries, heatmap, campFor, upgradeHabit,
+  starterHabits, habitStreak, gymStreak, calStreak, consistency, bodySeries, heatmap, campFor, upgradeHabit, isAnytime, anytimeStats,
 } from '../js/life.js';
 import { toRows, mergeRecord, applyRecord } from '../js/sync-merge.js';
 import { along } from '../js/pip.js';
@@ -107,4 +107,13 @@ test('planner days sync: pen strokes and to-dos from both devices are kept', () 
   assert.equal(merged.notes, 'Pasta');
   assert.equal(applyRecord(s, 'body', TODAY, { kg: 72.1, fat: 18.3 }), true);
   assert.equal(s.body[TODAY].fat, 18.3);
+});
+
+test('anytime habits: never "missed", done days still show, and stats count sessions', () => {
+  const h = { id: 'm', name: 'Meta-analysis course', area: 'study', days: [], minutes: 30, since: '2026-11-01', log: { '2026-11-26': true, '2026-11-28': true } };
+  assert.equal(isAnytime(h), true);
+  const cells = heatmap(h, TODAY).flat();
+  assert.ok(!cells.some((c) => c.state === 'miss'));
+  assert.equal(cells.filter((c) => c.state === 'full').length, 2);
+  assert.deepEqual(anytimeStats(h, TODAY), { recent: 2, last: '2026-11-28', daysSince: 1 });
 });

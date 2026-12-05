@@ -144,3 +144,20 @@ test('change a task: deadline, time, and removing it', async () => {
   assert.match((await tool(db, 'update_task', { task: 'shoulder', remove: true })).content[0].text, /Removed "Shoulder audit"/);
   assert.ok(!db.rows.has('task:audit'));
 });
+
+test('an anytime habit is only planned when asked, and then counts as the habit', async () => {
+  const db = fakeDb();
+  seed(db);
+  db.rows.set('habit:meta', { kind: 'habit', id: 'meta', data: { id: 'meta', name: 'Meta-analysis course', area: 'study', days: [], minutes: 30, since: '2026-11-01', log: {} } });
+  const day = (await tool(db, 'get_day')).content[0].text;
+  assert.match(day, /Anytime habits[^\n]*\n- Meta-analysis course \(30 min, not done yet/);
+  const plain = (await tool(db, 'preview_day_plan', { items: [{ text: 'Audit data', kind: 'one' }] })).content[0].text;
+  assert.ok(!/Meta-analysis/.test(plain), 'not added by itself');
+  await tool(db, 'save_day_plan', { items: [{ text: 'Audit data', kind: 'one' }, { text: 'meta-analysis course', kind: 'important', at: '19:00' }] });
+  const plan = db.rows.get('day:2026-12-07').data.plan;
+  const block = plan.blocks.find((b) => b.ref === 'meta');
+  assert.equal(block.type, 'habit');
+  assert.equal(block.start, 19 * 60);
+  assert.ok(!db.rows.get('day:2026-12-07').data.todos.some((t) => /meta/i.test(t.text)), 'not a duplicate to-do');
+  assert.match((await tool(db, 'mark_done', { things: ['meta analysis'] })).content[0].text, /Ticked: Meta-analysis course/);
+});

@@ -51,6 +51,15 @@ export function upgradeHabit(h, today) {
 }
 
 export const isScheduled = (h, d) => h.days.includes(weekday(d));
+/** An "anytime" habit has no fixed days: you add it to a day when you choose (e.g. a course every few days). */
+export const isAnytime = (h) => !h.days?.length;
+/** For anytime habits: sessions in the last n days, and days since the last one. */
+export function anytimeStats(h, today, n = 30) {
+  const ds = Object.keys(h.log || {}).filter((d) => h.log[d] && d <= today).sort();
+  const recent = ds.filter((d) => d > addDays(today, -n)).length;
+  const last = ds[ds.length - 1];
+  return { recent, last, daysSince: last ? diffDays(last, today) : null };
+}
 /** 'full' | 'tiny' | '' */
 export const habitMark = (h, d) => (h.log?.[d] === 'tiny' ? 'tiny' : h.log?.[d] ? 'full' : '');
 
@@ -215,9 +224,9 @@ export function heatmap(h, today, weeks = 12) {
     const col = [];
     for (let i = 0; i < 7; i++) {
       const d = addDays(startMon, w * 7 + i);
+      // a done day always shows, scheduled or not; anytime habits never show "missed"
       const state = d > today ? 'future'
-        : d < (h.since || '0000') || !isScheduled(h, d) ? 'off'
-          : habitMark(h, d) || (d === today ? 'today' : 'miss');
+        : habitMark(h, d) || (d < (h.since || '0000') || !isScheduled(h, d) ? 'off' : d === today ? 'today' : 'miss');
       col.push({ d, state });
     }
     cols.push(col);

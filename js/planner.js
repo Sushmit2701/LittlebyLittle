@@ -3,7 +3,7 @@
 // there too), to-dos, and the day's chunks and habits to tick off.
 import { addDays, weekStart, weekday, fromStr, toStr, fmtDay } from './dates.js';
 import { inkSvg } from './ink.js';
-import { isScheduled, habitMark, AREAS } from './life.js';
+import { isScheduled, isAnytime, habitMark, AREAS } from './life.js';
 import { chunkLabel } from './scheduler.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -35,7 +35,7 @@ export function dayList({ state, esc, tint, CHECK }, d) {
   const items = chunksOn(state, d).map(({ t, c }) => `<li style="${tint(t.id)}">
       <button class="tick sm" data-act="tick" data-id="${c.id}" aria-pressed="${!!c.done}" aria-label="${esc(t.name)}">${CHECK}</button>
       <span class="${c.done ? 'struck' : ''}">${esc(t.name)} <small>${esc(chunkLabel(t, c).split(':')[0])} · ${c.minutes}m</small></span></li>`);
-  const habits = state.habits.filter((h) => isScheduled(h, d) && d >= (h.since || '0000')).map((h) => {
+  const habits = state.habits.filter((h) => (isScheduled(h, d) && d >= (h.since || '0000')) || (isAnytime(h) && habitMark(h, d))).map((h) => {
     const m = habitMark(h, d);
     return `<li style="${tint(h.id)}">
       <button class="tick sm" data-act="habit-tick" data-id="${h.id}" data-date="${d}" aria-pressed="${!!m}" aria-label="${esc(h.name)}">${CHECK}</button>

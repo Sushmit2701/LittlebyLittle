@@ -9,7 +9,7 @@ import { plan as planTasks, buildChunks, chunkLabel } from './lib/scheduler.js';
 import { planDay, toMin, toHHMM, bedFor } from './lib/briefing.js';
 import * as D from './lib/dates.js';
 import {
-  AREAS, upgradeHabit, isScheduled, habitMark, habitStreak, gymStreak, calStreak, bodySeries, range,
+  AREAS, upgradeHabit, isScheduled, isAnytime, anytimeStats, habitMark, habitStreak, gymStreak, calStreak, bodySeries, range,
   consistency, campFor, CAMPS, votes,
 } from './lib/life.js';
 import { cleanTask } from './lib/sync-merge.js';
@@ -92,6 +92,8 @@ function describeDay({ state: s, today, nowMin, tz }, date) {
   lines.push(ch.length ? `Task chunks planned for this day:\n${ch.map(({ t, c }) => `- ${t.name} · ${chunkLabel(t, c)} (${c.minutes} min, task due ${D.fmtDay(t.deadline)})${c.done ? ' — done' : ''}`).join('\n')}` : 'No task chunks planned for this day.');
   const hs = habitsOn(s, date);
   lines.push(hs.length ? `Habits for this day:\n${hs.map((h) => `- ${h.name} (${AREAS[h.area]?.label || 'Habit'}, ${h.minutes} min${h.after ? `, after ${h.after}` : ''}${h.tiny ? `, 2-minute version: ${h.tiny}` : ''})${habitMark(h, date) ? ' — done' : ''}`).join('\n')}` : 'No habits scheduled.');
+  const any = s.habits.filter(isAnytime);
+  if (any.length) lines.push(`Anytime habits (only planned when the user asks; add one by putting its name in items):\n${any.map((h) => { const a = anytimeStats(h, today); return `- ${h.name} (${h.minutes} min${a.last ? `, last done ${a.daysSince === 0 ? 'today' : `${a.daysSince} day(s) ago`}` : ', not done yet'}, ${a.recent} in 30 days)${habitMark(h, date) ? ' — done this day' : ''}`; }).join('\n')}`);
   const todos = v.todos || [];
   if (todos.length) lines.push(`To-dos already on this day:\n${todos.map((t) => `- ${t.text}${t.kind ? ` [${t.kind}]` : ''}${t.done ? ' — done' : ''}`).join('\n')}`);
   if (v.plan) lines.push(`A plan is already saved for this day:\n${timelineText(v.plan.blocks, s, date)}`);
@@ -143,25 +145,35 @@ function buildPlan(ctx, args) {
   if (!args.day_off && !busy.some((b) => /work|theatre|clinic|shift|on call|ward/i.test(b.label)) && u.workDays.includes(D.weekday(date))) {
     busy.unshift({ label: 'Work', from: toMin(u.workStart), to: toMin(u.workEnd) });
   }
-  const items = (args.items || []).map((it) => {
+  // an item named like an anytime habit becomes that habit's block, so ticking it counts in Progress
+  const anytime = s.habits.filter(isAnytime);
+  const asHabit = [];
+  const items = (args.items || []).filter((it) => {
+    const m = anytime.length && bestMatch(it.text, anytime.map((h) => ({ name: h.name, h })));
+    if (m && !habitMark(m.h, date)) { asHabit.push({ id: m.h.id, text: m.h.name, minutes: Math.round(+it.minutes || m.h.minutes), wake: false, at: it.at }); return false; }
+    return true;
+  }).map((it) => {
     if (!KINDS.includes(it.kind)) throw new Error(`item kind must be one of ${KINDS.join(', ')}`);
     return { id: uid(), kind: it.kind, text: String(it.text || '').trim().slice(0, 120), minutes: Math.max(5, Math.min(480, Math.round(+it.minutes || DEFAULT_MIN[it.kind]))), at: it.at ? hhmm(it.at, 'item.at') : null };
   }).filter((it) => it.text);
   // items pinned to a time are placed first; everything else plans around them
+  for (const h of asHabit) if (h.at) items.push({ id: uid(), kind: 'important', text: h.text, minutes: h.minutes, at: hhmm(h.at, 'item.at'), habitRef: h.id });
   const pinned = items.filter((i) => i.at != null);
   const free = items.filter((i) => i.at == null);
   const busyForPlan = [...busy, ...pinned.map((i) => ({ label: i.text, from: i.at, to: i.at + i.minutes }))];
   const chunks = chunksOn(s, date).filter(({ c }) => !c.done).map(({ t, c }) => ({ id: c.id, text: `${t.name} · ${chunkLabel(t, c).split(':')[0]}`, minutes: c.minutes }));
   const hasFun = items.some((i) => i.kind === 'fun');
   const habits = habitsOn(s, date).filter((h) => !habitMark(h, date)).filter((h) => !(hasFun && h.area === 'fun'))
-    .map((h) => ({ id: h.id, text: h.name, minutes: h.minutes, wake: /wake/i.test(h.after || '') }));
+    .map((h) => ({ id: h.id, text: h.name, minutes: h.minutes, wake: /wake/i.test(h.after || '') }))
+    .concat(asHabit.filter((h) => !h.at));
   const result = planDay({ wake, bed, now: date === today && nowMin > toMin(wake) ? nowMin : null, busy: busyForPlan, items: free, chunks, habits, lighter: !!args.lighter });
   // put pinned items back as their own blocks (not as "busy")
   const blocks = result.blocks.map((b) => {
     const p = b.kind === 'busy' && pinned.find((i) => i.at === b.start && i.text === b.label);
+    if (p?.habitRef) return { start: p.at, end: p.at + p.minutes, type: 'habit', ref: p.habitRef, label: p.text, kind: 'habit' };
     return p ? { start: p.at, end: p.at + p.minutes, type: 'item', ref: p.id, label: p.text, kind: p.kind } : b;
   });
-  return { date, wake, bed, busy, items, blocks, later: result.later.map((x) => x.text || x.label).filter(Boolean), lighter: !!args.lighter };
+  return { date, wake, bed, busy, items: items.filter((i) => !i.habitRef), blocks, later: result.later.map((x) => x.text || x.label).filter(Boolean), lighter: !!args.lighter };
 }
 
 const TOOLS = [
@@ -399,6 +411,7 @@ async function callTool(name, args, { db, key, now }) {
     const options = [
       ...v.todos.filter((t) => !t.done).map((t) => ({ name: t.text, kind: 'todo', ref: t })),
       ...habitsOn(s, date).filter((h) => !habitMark(h, date)).map((h) => ({ name: h.name, kind: 'habit', ref: h })),
+      ...s.habits.filter((h) => isAnytime(h) && !habitMark(h, date)).map((h) => ({ name: h.name, kind: 'habit', ref: h })),
       ...chunksOn(s, date).filter(({ c }) => !c.done).map(({ t, c }) => ({ name: `${t.name} ${chunkLabel(t, c)}`, kind: 'chunk', ref: { t, c } })),
       ...s.tasks.flatMap((t) => { const c = t.chunks.find((x) => !x.done); return c ? [{ name: t.name, kind: 'chunk', ref: { t, c } }] : []; }),
     ];

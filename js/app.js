@@ -8,7 +8,7 @@ import { parseDictation } from './parser.js';
 import { buildICS, deliverICS } from './ics.js';
 import { aiParse, aiSteps, aiBriefing } from './ai.js';
 import * as Cloud from './cloud.js';
-import { AREAS, AREA_ORDER, starterHabits, upgradeHabit, isScheduled, habitMark, gymStreak } from './life.js';
+import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, anytimeStats, habitMark, gymStreak } from './life.js';
 import { renderProgress, pipCard } from './progress.js';
 import { renderPlanner, daySheet, shiftAnchor, checkins, dayList, inkTools } from './planner.js';
 import { mountInk } from './ink.js';
@@ -31,10 +31,8 @@ function upgrade() {
   state.habits.forEach((h) => upgradeHabit(h, today));
   // the Claude connector plans in your time zone, so "today" is your today
   try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; if (tz && state.settings.timeZone !== tz) state.settings.timeZone = tz; } catch { /* optional */ }
-  if (!state.settings.startersAdded) {
-    for (const h of starterHabits(today)) if (!state.habits.some((x) => x.id === h.id)) state.habits.push(h);
-    state.settings.startersAdded = true;
-  }
+  // no ready-made habits: only what you add yourself shows up
+  state.settings.startersAdded = true;
 }
 upgrade();
 
@@ -575,10 +573,12 @@ function habitSheet() {
       </div>
       <div class="two">
         <label class="field">How long<select class="input" id="h-minutes" name="minutes">${[10, 15, 20, 30, 45, 60, 90].map((m) => `<option value="${m}" ${+h.minutes === m ? 'selected' : ''}>${m} min</option>`).join('')}</select></label>
-        <label class="field">Times a week<select class="input" id="h-times" name="times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${h.days.length === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        ${h.days.length ? `<label class="field">Times a week<select class="input" id="h-times" name="times">${[1, 2, 3, 4, 5, 6, 7].map((n) => `<option value="${n}" ${h.days.length === n ? 'selected' : ''}>${n}</option>`).join('')}</select></label>` : '<span></span>'}
       </div>
-      <div class="stack" style="gap:6px"><span class="small muted">On these days</span>
-        <div class="days">${WEEK.map((d) => `<button type="button" class="chip" data-act="h-day" data-v="${d}" aria-pressed="${h.days.includes(d)}">${SHORT_DAY[d]}</button>`).join('')}</div>
+      <div class="stack" style="gap:6px"><span class="small muted">When</span>
+        ${seg('h-when', h.days.length ? 'days' : 'anytime', [['days', 'On set days'], ['anytime', 'Anytime, when I choose']])}
+        ${h.days.length ? `<div class="days">${WEEK.map((d) => `<button type="button" class="chip" data-act="h-day" data-v="${d}" aria-pressed="${h.days.includes(d)}">${SHORT_DAY[d]}</button>`).join('')}</div>`
+          : '<p class="small muted">It won’t appear by itself. It waits in the tray on Today, so you can add it to any day you like, and it still counts in Progress.</p>'}
       </div>
       <button class="btn btn-primary btn-block" type="submit">${h.isNew ? 'Add habit' : 'Save'}</button>
       ${h.isNew ? '' : `<button class="btn-text" type="button" data-act="delete-habit">Remove this habit</button>`}
@@ -588,7 +588,6 @@ function habitSheet() {
 function saveHabit() {
   const h = ui.editing;
   if (!h.name.trim()) return toast('Give the habit a name first.');
-  if (!h.days.length) return toast('Pick at least one day.');
   const existing = state.habits.find((x) => x.id === h.id);
   const data = {
     id: h.id, name: h.name.trim(), minutes: +h.minutes, days: [...h.days], log: existing?.log || {},
@@ -1470,6 +1469,7 @@ function boardTray(plan) {
   for (const t of state.days[today]?.todos || []) if (!t.done && !onBoard.has(t.id)) out.push({ type: 'item', ref: t.id, label: t.text, kind: t.kind || 'important', minutes: t.minutes || 30 });
   for (const { t, c } of todayChunks()) if (!c.done && !onBoard.has(c.id)) out.push({ type: 'chunk', ref: c.id, label: `${t.name} · ${chunkLabel(t, c).split(':')[0]}`, kind: 'chunk', minutes: c.minutes });
   for (const h of habitsForDay(state, today)) if (!habitMark(h, today) && !onBoard.has(h.id)) out.push({ type: 'habit', ref: h.id, label: h.name, kind: 'habit', minutes: h.minutes });
+  for (const h of state.habits.filter(isAnytime)) if (!habitMark(h, today) && !onBoard.has(h.id)) out.push({ type: 'habit', ref: h.id, label: h.name, kind: 'habit', minutes: h.minutes, anytime: true });
   // planned earlier today but not done yet
   const { start } = boardWindow(plan);
   plan.blocks.forEach((b, i) => { if (MOVABLE.includes(b.type) && b.end <= start && !blockDone(b)) out.push({ ...b, minutes: b.end - b.start, earlier: i }); });
@@ -1517,7 +1517,7 @@ function trayHtml(plan) {
   const tray = boardTray(plan);
   if (!tray.length) return '';
   return `<div class="tray"><p class="small muted">Not on the board${tray.some((x) => x.earlier != null) ? ' (including things from earlier today)' : ''}. Tap to add:</p>
-    <div class="row">${tray.map((x, i) => `<button class="chip" data-act="board-add" data-i="${i}" style="--c:var(--${KIND_TINT_ALL[x.kind] || 'blue'})">+ ${esc(x.label)}</button>`).join('')}</div></div>`;
+    <div class="row">${tray.map((x, i) => `<button class="chip" data-act="board-add" data-i="${i}" style="--c:var(--${KIND_TINT_ALL[x.kind] || 'blue'})">+ ${esc(x.label)}${x.anytime ? ' <small class="muted">anytime</small>' : ''}</button>`).join('')}</div></div>`;
 }
 
 // somewhere to put a block of `len` minutes, from now: the first gap that fits, otherwise the
@@ -1947,6 +1947,10 @@ const actions = {
     navigator.clipboard?.writeText(v).then(() => toast('Copied.')).catch(() => toast('Press and hold the text to copy it.'));
   },
   'h-area'(el) { ui.editing.area = el.dataset.v; habitSheet(); },
+  'h-when'(el) {
+    ui.editing.days = el.dataset.v === 'anytime' ? [] : suggestHabitDays(3, state.settings.offWeekdays);
+    habitSheet();
+  },
   'too-much'(el) {
     const { c } = findChunk(el.dataset.id);
     c.notBefore = D.addDays(today, 1);
