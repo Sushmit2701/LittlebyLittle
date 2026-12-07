@@ -15,6 +15,7 @@ import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast,
 } from './lib/calendar.js';
 import { fetchCalendars as fetchCalendarsDefault } from './lib/fetch-calendars.js';
+import { weekTrend, activeStreak, level } from './lib/meter.js';
 
 const SERVER = { name: 'daily-chunker', version: '2.0.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -275,7 +276,7 @@ const TOOLS = [
   },
   {
     name: 'get_progress',
-    description: "How the user's systems are going: consistency over 4 weeks (and where Pip the mouse is on the mountain), habit streaks, gym weeks, calorie run, weight range, identity votes this month.",
+    description: "How the user's systems are going: the productivity meter (this week's score, hours done, trend over recent weeks), consistency over 4 weeks (and where Pip the mouse is on the mountain), habit streaks, gym weeks, calorie run, weight range, identity votes this month.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'See progress', readOnlyHint: true },
   },
@@ -469,7 +470,11 @@ async function callTool(name, args, env) {
     const g = gymStreak(s, today, target);
     const kg = range(bodySeries(s, 'kg', today, 30));
     const v = votes(s, today.slice(0, 8) + '01', today);
+    const tr = weekTrend(s, today, nowMin, 4);
+    const w = tr[3];
+    const meter = `Productivity meter this week: ${w.score ?? 'no score yet'}${w.score != null ? `/100 (${level(w.score).name})` : ''}; ${D.fmtMinutes(w.taskMin)} on tasks and ${D.fmtMinutes(w.habitMin)} on habits so far, ${w.blocksDone} block(s) done; ${activeStreak(s, today, nowMin)} day(s) in a row with something done. Previous weeks (oldest first): ${tr.slice(0, 3).map((x) => `${D.fmtMinutes(x.focusMin)}${x.score != null ? ` (meter ${x.score})` : ''}`).join(', ')}.`;
     return [
+      meter,
       `Consistency over 4 weeks: ${Math.round(score * 100)}%. Pip the mouse is at ${camp.name}${next ? `; next stop ${next.name} at ${Math.round(next.at * 100)}%` : ' (the summit)'}.`,
       `Gym: ${g.thisWeek} of ${target} this week; ${g.weeks}-week streak.`,
       `Calories: ${calStreak(s, today)}-day run under ${s.settings.calMax || 1800}.`,

@@ -1,8 +1,8 @@
 // Keeps the app working offline. Bump VERSION when files change so phones pick up the update.
-const VERSION = 'chunker-v11';
+const VERSION = 'chunker-v12';
 const FILES = [
   './', './index.html', './css/styles.css', './manifest.webmanifest',
-  './js/app.js', './js/dates.js', './js/store.js', './js/parser.js', './js/ics.js', './js/cloud.js', './js/cloud-config.js', './js/sync-merge.js', './js/life.js', './js/pip.js', './js/progress.js', './js/calendar.js', './js/icsparse.js',
+  './js/app.js', './js/dates.js', './js/store.js', './js/parser.js', './js/ics.js', './js/cloud.js', './js/cloud-config.js', './js/sync-merge.js', './js/life.js', './js/pip.js', './js/progress.js', './js/calendar.js', './js/icsparse.js', './js/meter.js', './js/meter-view.js',
   './icons/icon.svg', './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png',
 ];
 

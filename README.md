@@ -74,6 +74,7 @@ Talk to Claude in the Claude app and it updates your week in Daily Chunker. It u
 
 - **Habits, the Atomic Habits way (systems, not goals):** five areas (Home, Health, Work, Study, Fun), and only the habits you add. **Never miss twice:** one missed day never breaks a streak; two in a row do.
 - **Gym:** one tap, counted in weeks (3 or more sessions a week by default). **Calories:** one tap a day, *stayed under 1800?* **Weight and body fat:** by hand, or from **Apple Health** through an Apple Shortcut (Settings → Apple Health).
+- **Productivity meter:** a 0–100 gauge for this week (on Today and at the top of Progress), mostly task time done out of task time planned, plus habits, gym and calories. Rescheduling or dropping a block never counts against you. Progress also shows this week's hours by day, the last 8 weeks with your average, a comparison with last week up to the same day, and your run of days with something done.
 - **Progress:** Pip the mouse climbs a mountain as your systems hold over 4 weeks, with gym weeks, the calorie strip, weight trend, identity votes and a 12-week grid for every habit.
 - **Focus timer (Pomodoro):** ▶ on any block or habit. It keeps time when the phone is locked, has optional focus/break cycles (25/5, 50/10, 90/15 or your own), and offers *Mark done* when the block's time is reached.
 
@@ -106,12 +107,13 @@ What syncs: tasks, ticked, pinned and past blocks, habits, check-ins and setting
 | `js/ics.js` | Calendar file export |
 | `js/cloud.js`, `js/sync-merge.js`, `js/cloud-config.js` | Optional sign-in and sync (Supabase) |
 | `js/life.js`, `js/progress.js`, `js/pip.js` | Habits, streaks, check-ins, Progress and Pip |
+| `js/meter.js`, `js/meter-view.js` | The productivity meter: weekly score, trends and charts |
 | `js/store.js`, `js/dates.js` | Saved data and date helpers |
 | `supabase/chunker.sql` | The sync table, its security rules, the Apple Health hook and the Claude connector's key-checked functions |
 | `supabase/functions/chunker-ics/` | Reads calendar links for the app (signed-in users only) |
 | `supabase/functions/chunker-mcp/` | The Claude connector (MCP server) |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Home-screen install and offline use |
-| `tests/` | `npm test`: calendar placement, calendar files, sync, habits, parser, connector |
+| `tests/` | `npm test`: calendar placement, calendar files, the meter, sync, habits, parser, connector |
 
 ## Roadmap (not built yet)
 

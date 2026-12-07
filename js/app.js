@@ -7,6 +7,7 @@ import { buildICS, deliverICS } from './ics.js';
 import * as Cloud from './cloud.js';
 import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, habitMark, gymStreak } from './life.js';
 import { renderProgress } from './progress.js';
+import { meterCard } from './meter-view.js';
 import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hoursOf, hhmm, toMin, isPast,
 } from './calendar.js';
@@ -786,6 +787,7 @@ function renderToday() {
     <div class="today-grid">
       <div class="col-main">${reviewCard}<section class="card"><p class="eyebrow">Today</p>${agenda}</section></div>
       <div class="col-side">
+        ${meterCard({ state, today, nowMin: now })}
         <section class="card"><p class="eyebrow">Check-in</p>${checkins(today)}<p class="small muted">Gym ${g.thisWeek} of ${target} this week${g.weeks ? ` · ${g.weeks}-week streak` : ''}</p></section>
         ${deadlines}
       </div>
@@ -1215,6 +1217,22 @@ document.addEventListener('keydown', (e) => {
   if (el && e.key === 'Enter') { const k = el.dataset.kind; blockSheet(k === 'habit' ? el.dataset.block.split('|')[0] : el.dataset.block, k, el.dataset.date); }
 });
 
+// ---------- chart tooltips (meter) ----------
+function showTip(el) {
+  const tip = $('#tip') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'tip', className: 'tip', role: 'tooltip' }));
+  tip.textContent = el.dataset.tip;
+  tip.hidden = false;
+  const r = el.getBoundingClientRect();
+  const w = tip.offsetWidth;
+  tip.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, r.left + r.width / 2 - w / 2))}px`;
+  tip.style.top = `${Math.max(8, r.top - tip.offsetHeight - 8)}px`;
+}
+const hideTip = () => { const t = $('#tip'); if (t) t.hidden = true; };
+document.addEventListener('pointerover', (e) => { const el = e.target.closest?.('[data-tip]'); if (el) showTip(el); else hideTip(); });
+document.addEventListener('focusin', (e) => { const el = e.target.closest?.('[data-tip]'); if (el) showTip(el); else hideTip(); });
+window.addEventListener('scroll', hideTip, { passive: true });
+window.addEventListener('hashchange', hideTip);
+
 // ---------- export to Apple Calendar ----------
 async function exportICS() {
   const events = [];
@@ -1226,7 +1244,7 @@ async function exportICS() {
 }
 
 // ---------- render ----------
-const VIEWS = { today: renderToday, week: renderWeek, tasks: renderTasks, progress: () => renderProgress({ state, today, esc, tint, ui, CHECK }) };
+const VIEWS = { today: renderToday, week: renderWeek, tasks: renderTasks, progress: () => renderProgress({ state, today, esc, tint, ui, CHECK, nowMin: nowMin() }) };
 const WIDE = ['week', 'progress'];
 function currentView() {
   const h = location.hash.slice(1);

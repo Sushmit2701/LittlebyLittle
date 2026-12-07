@@ -5,6 +5,7 @@ import {
   bodySeries, range, consistency, campFor, CAMPS, votes,
 } from './life.js';
 import { pipScene } from './pip.js';
+import { meterSection } from './meter-view.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -87,7 +88,7 @@ function heat(h, today) {
   return `<div class="heat" aria-label="The last 12 weeks">${cols.map((col) => `<div class="heat-col">${col.map((c) => `<span class="cell ${c.state}" title="${fmtDay(c.d)}"></span>`).join('')}</div>`).join('')}</div>`;
 }
 
-export function renderProgress({ state, today, esc, tint }) {
+export function renderProgress({ state, today, esc, tint, nowMin = 0 }) {
   const s = state.settings;
   const target = s.gymTarget || 3;
   const p = pipState(state, today);
@@ -138,6 +139,8 @@ export function renderProgress({ state, today, esc, tint }) {
       <h1>Progress</h1>
       <p class="lede">Systems, not goals. Every tick is a vote for the person you’re becoming.</p>
     </section>
+
+    ${meterSection({ state, today, nowMin })}
 
     <section class="card pip-hero">
       ${pipScene(p.score, { resting: p.resting })}

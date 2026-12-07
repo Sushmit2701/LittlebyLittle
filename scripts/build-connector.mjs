@@ -3,7 +3,7 @@
 // Then redeploy supabase/functions/chunker-mcp (index.ts + server.bundle.js), with JWT checks off.
 import { copyFileSync, mkdirSync } from 'node:fs';
 import { execSync } from 'node:child_process';
-const files = ['dates.js', 'store.js', 'life.js', 'sync-merge.js', 'calendar.js', 'icsparse.js'];
+const files = ['dates.js', 'store.js', 'life.js', 'sync-merge.js', 'calendar.js', 'icsparse.js', 'meter.js'];
 const dir = 'supabase/functions/chunker-mcp';
 mkdirSync(`${dir}/lib`, { recursive: true });
 for (const f of files) copyFileSync(`js/${f}`, `${dir}/lib/${f}`);

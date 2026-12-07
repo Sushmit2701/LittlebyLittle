@@ -117,6 +117,7 @@ test('add a task, move it, tick it, check in', async () => {
   assert.match(chk, /gym ✓, stayed under 1800, weight 75.2 kg, body fat 18.3%/);
   const prog = (await tool(db, 'get_progress')).content[0].text;
   assert.match(prog, /Gym: 1 of 3 this week/);
+  assert.match(prog, /Productivity meter this week: \d+\/100/);
   assert.match(prog, /ST3 application: due Fri 11 Dec, 2 h of 3 h done|ST3 application: due Fri 11 Dec, 1 h of 3 h done/);
 });
 

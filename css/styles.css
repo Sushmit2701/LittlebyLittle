@@ -794,3 +794,57 @@ body.board-dragging, body.board-dragging * { -webkit-user-select: none !importan
 div.field { display: grid; gap: 8px; font-weight: 800; font-size: .92rem; }
 div.field .seg { justify-self: start; }
 .view > * { min-width: 0; }
+
+/* ----- Productivity meter ----- */
+:root { --chart-1: #2F6FD6; --chart-2: #C27A12; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --chart-1: #5A8FE8; --chart-2: #C98B25; } }
+:root[data-theme="dark"] { --chart-1: #5A8FE8; --chart-2: #C98B25; }
+.meter { display: grid; gap: 18px; }
+.meter-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 26px; align-items: center; }
+@media (max-width: 640px) { .meter-top { grid-template-columns: 1fr; justify-items: center; text-align: center; } .meter-top .tiles { text-align: left; } }
+.meter-gauge { position: relative; width: 220px; }
+.meter-gauge.sm { width: 120px; }
+.gauge { display: block; width: 100%; height: auto; }
+.g-track { fill: none; stroke: var(--well); stroke-width: 16; stroke-linecap: round; }
+.g-fill { fill: none; stroke: var(--chart-1); stroke-width: 16; stroke-linecap: round; }
+.g-knob { fill: var(--clay); stroke: var(--chart-1); stroke-width: 3; }
+.sm .g-track, .sm .g-fill { stroke-width: 11; }
+.sm .g-knob { r: 5; }
+.meter-num { position: absolute; left: 0; right: 0; bottom: 4px; display: grid; justify-items: center; line-height: 1; }
+.meter-num b { font-family: var(--font-display); font-size: 2.6rem; font-weight: 800; }
+.meter-num span { font-weight: 800; color: var(--muted); font-size: .85rem; margin-top: 4px; }
+.sm .meter-num b { font-size: 1.6rem; }
+.meter-text { display: grid; gap: 8px; min-width: 0; }
+.meter-line { font-family: var(--font-display); font-weight: 800; font-size: 1.15rem; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 6px; }
+@media (max-width: 760px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.tile { display: grid; gap: 2px; padding: 10px 12px; border-radius: 16px; background: var(--well); box-shadow: var(--inset-sm); }
+.tile b { font-family: var(--font-display); font-size: 1.3rem; font-variant-numeric: tabular-nums; }
+.tile span { font-size: .78rem; color: var(--muted); font-weight: 700; }
+.meter-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px 28px; }
+.meter-charts figure { margin: 0; display: grid; gap: 6px; }
+.meter-charts figcaption { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-weight: 800; font-size: .92rem; flex-wrap: wrap; }
+.legend { font-size: .8rem; font-weight: 700; color: var(--ink); display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.legend i + i, .legend i:not(:first-child) { margin-left: 6px; }
+.k-task { background: var(--chart-1); }
+.k-habit { background: var(--chart-2); }
+.mchart { width: 100%; height: auto; overflow: visible; }
+.mchart .hit { fill: transparent; }
+.mchart .m-task { fill: var(--chart-1); }
+.mchart .m-habit { fill: var(--chart-2); }
+.mchart .m-base { stroke: var(--line); stroke-width: 1; }
+.mchart .m-avg { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; }
+.mchart .m-avg-label { fill: var(--muted); font-size: 10px; font-weight: 700; text-anchor: start; paint-order: stroke; stroke: var(--clay); stroke-width: 3px; }
+.mchart .m-val { fill: var(--ink); font-size: 10.5px; font-weight: 800; text-anchor: middle; }
+.mchart .m-axis { fill: var(--muted); font-size: 11px; font-weight: 700; text-anchor: middle; }
+.mchart .is-today .m-axis { fill: var(--ink); font-weight: 800; }
+.mchart g:focus { outline: none; }
+.mchart g:focus-visible .hit, .mchart g:hover .hit { fill: color-mix(in srgb, var(--ink) 5%, transparent); }
+.tip { position: fixed; z-index: 60; max-width: 260px; padding: 7px 11px; border-radius: 10px; background: var(--navy); color: var(--navy-ink); font-size: .82rem; font-weight: 700; pointer-events: none; box-shadow: 0 6px 16px var(--lo); }
+.meter-table summary { cursor: pointer; font-weight: 800; color: var(--muted); font-size: .9rem; }
+.meter-table table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: .88rem; font-variant-numeric: tabular-nums; }
+.meter-table th, .meter-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.meter-table th { color: var(--muted); font-size: .78rem; }
+.meter-mini { display: flex; align-items: center; gap: 16px; text-decoration: none; color: inherit; }
+.meter-mini .meter-line { font-size: 1.05rem; }
