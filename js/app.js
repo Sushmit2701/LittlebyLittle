@@ -41,6 +41,12 @@ function upgrade() {
   state.tasks = state.tasks.map(upgradeTask);
   try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; if (tz && state.settings.timeZone !== tz) state.settings.timeZone = tz; } catch { /* optional */ }
   state.settings.startersAdded = true;
+  // the old built-in habits you asked to remove (laundry stays: that one was yours)
+  if (!state.settings.startersRemoved) {
+    const gone = ['starter-bed', 'starter-move', 'starter-joy', 'starter-admin', 'starter-course'];
+    state.habits = state.habits.filter((h) => !gone.includes(h.id));
+    state.settings.startersRemoved = true;
+  }
   state.settings.calendars ||= [];
   if (!state.settings.calendarV2) {
     for (let i = 1; i <= 7; i++) {
