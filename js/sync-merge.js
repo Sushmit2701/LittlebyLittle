@@ -4,18 +4,18 @@
 // Settings that stay on each device (your AI key never leaves the browser it was typed into).
 export const LOCAL_SETTINGS = ['aiKey', 'theme'];
 
-// Dates of chunks not yet done are worked out again on each device, so they aren't synced.
-// Syncing them would make every re-plan look like an edit.
+// Each device places future blocks itself (the same way), so only blocks that are part of the record
+// are synced: ticked, pinned (you moved them), or whose time has come. Syncing every automatic
+// placement would make each re-fit look like an edit.
+const isRecord = (b) => b.done || b.pinned || b.kept || b.untimed;
 export function cleanTask(t) {
   const { unplaced, overdue, ...rest } = t;
-  return {
-    ...rest,
-    chunks: t.chunks.map((c) => {
-      if (c.done) return { ...c };
-      const { date, ...open } = c;
-      return open;
-    }),
-  };
+  if (!t.blocks) return rest; // an old-style task from a device that hasn't updated yet
+  return { ...rest, blocks: t.blocks.filter(isRecord) };
+}
+export function cleanHabit(h) {
+  if (!h.placed) return h;
+  return { ...h, placed: Object.fromEntries(Object.entries(h.placed).filter(([, p]) => p.pinned || p.kept || p.skipped)) };
 }
 
 export const syncedSettings = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !LOCAL_SETTINGS.includes(k)));
@@ -24,7 +24,7 @@ export const syncedSettings = (s) => Object.fromEntries(Object.entries(s).filter
 export function toRows(state) {
   const m = new Map();
   for (const t of state.tasks) m.set('task:' + t.id, cleanTask(t));
-  for (const h of state.habits) m.set('habit:' + h.id, h);
+  for (const h of state.habits) m.set('habit:' + h.id, cleanHabit(h));
   m.set('settings:main', syncedSettings(state.settings));
   for (const [d, v] of Object.entries(state.days || {})) m.set('day:' + d, v);
   for (const [d, v] of Object.entries(state.body || {})) m.set('body:' + d, v);
@@ -54,7 +54,7 @@ export function hash(v) {
 /**
  * Combine this device's version of a record with the cloud's.
  * - Only one side changed: that side wins.
- * - Both changed: the later change wins, but a chunk ticked on either device stays ticked,
+ * - Both changed: the later change wins, but a block ticked on either device stays ticked,
  *   and a habit's ticked days are added together.
  * `local` / `remote` are undefined when deleted. `localAt` is undefined when this device made no change.
  */
@@ -65,16 +65,24 @@ export function mergeRecord(kind, local, remote, localAt, remoteAt) {
   const base = localNewer ? local : remote;
   const other = localNewer ? remote : local;
   if (kind === 'task') {
-    const otherDone = new Map(other.chunks.filter((c) => c.done).map((c) => [c.id, c]));
+    // blocks from both devices are kept (by id); a block ticked on either device stays ticked
+    if (!base.blocks || !other.blocks) return base;
+    const m = new Map(other.blocks.map((b) => [b.id, b]));
+    const blocks = base.blocks.map((b) => {
+      const o = m.get(b.id);
+      m.delete(b.id);
+      return o?.done && !b.done ? { ...b, done: true, doneOn: o.doneOn } : b;
+    });
+    return { ...base, blocks: [...blocks, ...m.values()].sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start) };
+  }
+  if (kind === 'habit') {
     return {
       ...base,
-      chunks: base.chunks.map((c) => {
-        const d = otherDone.get(c.id);
-        return !c.done && d ? { ...c, done: true, doneOn: d.doneOn, date: d.date || d.doneOn } : c;
-      }),
+      log: { ...(other.log || {}), ...(base.log || {}) },
+      placed: { ...(other.placed || {}), ...(base.placed || {}) },
+      skips: { ...(other.skips || {}), ...(base.skips || {}) },
     };
   }
-  if (kind === 'habit') return { ...base, log: { ...(other.log || {}), ...(base.log || {}) } };
   if (kind === 'day') {
     // to-dos and pen strokes from both devices are kept; ticks from either side stay ticked
     const byId = (a = [], b = []) => {
@@ -94,8 +102,8 @@ export function mergeRecord(kind, local, remote, localAt, remoteAt) {
 }
 
 /**
- * Put a record into the app state. Keeps this device's planned dates for chunks it already has,
- * so today's plan doesn't shift when something arrives from another device.
+ * Put a record into the app state. Keeps this device's own automatic placements, so the week
+ * doesn't jump when something arrives from another device.
  * Returns true if anything changed.
  */
 export function applyRecord(state, kind, id, value) {
@@ -125,13 +133,17 @@ export function applyRecord(state, kind, id, value) {
     list.splice(i, 1);
     return true;
   }
-  let next = JSON.parse(JSON.stringify(value));
-  if (kind === 'task' && i >= 0) {
-    const dates = new Map(list[i].chunks.filter((c) => !c.done && c.date).map((c) => [c.id, c.date]));
-    next.chunks.forEach((c) => { if (!c.done && dates.has(c.id)) c.date = dates.get(c.id); });
+  const next = JSON.parse(JSON.stringify(value));
+  const clean = kind === 'task' ? cleanTask : cleanHabit;
+  if (i >= 0 && hash(clean(list[i])) === hash(clean(next))) return false;
+  // keep this device's own automatic placements; the app re-fits them around what arrived
+  if (i >= 0 && kind === 'task' && next.blocks && list[i].blocks) {
+    const ids = new Set(next.blocks.map((b) => b.id));
+    next.blocks.push(...list[i].blocks.filter((b) => !isRecord(b) && !ids.has(b.id)));
   }
-  if (kind === 'task') next.chunks.forEach((c) => { if (!c.done && !('date' in c)) c.date = null; });
-  if (i >= 0 && hash(kind === 'task' ? cleanTask(list[i]) : list[i]) === hash(kind === 'task' ? cleanTask(next) : next)) return false;
+  if (i >= 0 && kind === 'habit' && list[i].placed) {
+    for (const [d, p] of Object.entries(list[i].placed)) if (!(p.pinned || p.kept || p.skipped) && !next.placed?.[d]) (next.placed ||= {})[d] = p;
+  }
   if (i < 0) list.push(next); else list[i] = next;
   return true;
 }

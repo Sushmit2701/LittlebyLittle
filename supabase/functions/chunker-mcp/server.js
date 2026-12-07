@@ -1,31 +1,33 @@
 // Daily Chunker connector for Claude (an MCP server).
-// Talk to Claude in the Claude app; Claude reads your day and writes plans, tasks and check-ins
-// straight into Daily Chunker, using the app's own planning rules.
+// Talk to Claude in the Claude app; Claude reads your week and adds tasks, moves blocks, ticks things
+// off and logs check-ins straight into Daily Chunker, using the app's own calendar rules.
 //
 // Runtime-neutral: `handleHttp(request, { db })` works in Deno (Supabase Edge Functions) and Node (tests).
-// `db` = { read(key) → rows, write(key, rows) }. In production these are key-checked database functions.
+// `db` = { check(key), read(key) → rows, write(key, rows) }. In production these are key-checked database functions.
 import { defaultState, uid } from './lib/store.js';
-import { plan as planTasks, buildChunks, chunkLabel } from './lib/scheduler.js';
-import { planDay, toMin, toHHMM, bedFor } from './lib/briefing.js';
 import * as D from './lib/dates.js';
 import {
-  AREAS, upgradeHabit, isScheduled, isAnytime, anytimeStats, habitMark, habitStreak, gymStreak, calStreak, bodySeries, range,
+  AREAS, upgradeHabit, isAnytime, anytimeStats, habitMark, habitStreak, gymStreak, calStreak, bodySeries, range,
   consistency, campFor, CAMPS, votes,
 } from './lib/life.js';
-import { cleanTask } from './lib/sync-merge.js';
+import { cleanTask, cleanHabit } from './lib/sync-merge.js';
+import {
+  reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast,
+} from './lib/calendar.js';
+import { fetchCalendars as fetchCalendarsDefault } from './lib/fetch-calendars.js';
 
-const SERVER = { name: 'daily-chunker', version: '1.0.0' };
+const SERVER = { name: 'daily-chunker', version: '2.0.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TINTS = ['pink', 'amber', 'green', 'blue', 'violet'];
 
-const INSTRUCTIONS = `Daily Chunker is the user's personal planner (a surgical registrar in the UK who wants calm, small steps and no guilt).
+const INSTRUCTIONS = `Daily Chunker is the user's personal planner: a week calendar (like Reclaim). The user is a surgical registrar in the UK; their shifts come from their rota calendar. They want calm, small steps and no guilt.
+How it works: tasks have a deadline and a total time; the app splits them into blocks (30 min to 2 h by default) and places them in free time before the deadline, around shifts. Blocks the user moves are pinned. Blocks whose time passed without a tick wait for the user: did it, reschedule, or drop.
 How to help:
-- When they talk about their day, call get_day first to see what's already there (tasks due, habits, gym count, unfinished things).
-- Sort what they say into: one "One Thing" (the most important task), up to two or three "important", "small" quick jobs, and "fun" (rest is part of the plan). Fixed commitments go in "busy" with times.
-- Call preview_day_plan and show the timeline briefly. Let them adjust ("move the email to lunch" → give that item an "at" time; "lighter day" → lighter: true).
-- Only call save_day_plan once they're happy (or clearly said to go ahead). Then tell them it's in the app.
-- Use add_task for things with a deadline (the app splits them into 10- or 30-minute chunks), log_checkin for gym, calories (stayed under the limit or not), weight and body fat, and mark_done when they say they've done something.
-- Systems, not goals: be warm, short and encouraging. Never shame missed days; one miss never breaks a streak.`;
+- When they talk about their day or week, call get_day (or get_week) first.
+- Things with a deadline → add_task (ask roughly how long it'll take if they didn't say). Fixed appointments → add_busy.
+- "Do X tomorrow at 2" → move_block. "I did X" → mark_done. "I didn't get to X" → reschedule.
+- Gym, calories (stayed under the limit or not), weight, body fat → log_checkin.
+- Be warm and short. Never shame missed days; one miss never breaks a streak.`;
 
 // ---------- the user's data ----------
 
@@ -33,210 +35,154 @@ function zonedNow(now, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
     timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(now).map((x) => [x.type, x.value]));
-  return { date: `${p.year}-${p.month}-${p.day}`, minutes: +p.hour * 60 + +p.minute };
+  return { date: `${p.year}-${p.month}-${p.day}`, minutes: (+p.hour % 24) * 60 + +p.minute };
 }
 
 function buildState(rows) {
   const s = defaultState();
   for (const r of rows) {
     if (r.kind === 'settings') s.settings = { ...s.settings, ...r.data };
-    else if (r.kind === 'task') s.tasks.push({ ...r.data, chunks: r.data.chunks.map((c) => ({ ...c, date: c.done ? c.date : null })) });
-    else if (r.kind === 'habit') s.habits.push(r.data);
+    else if (r.kind === 'task') s.tasks.push(upgradeTask(JSON.parse(JSON.stringify(r.data))));
+    else if (r.kind === 'habit') s.habits.push({ placed: {}, ...r.data });
     else if (r.kind === 'day') s.days[r.id] = r.data;
     else if (r.kind === 'body') s.body[r.id] = r.data;
   }
+  for (const t of s.tasks) t.blocks ||= [];
   return s;
 }
 
-const usual = (s, date) => ({
-  wake: s.settings.wake || '06:30', bed: date ? bedFor(s.settings, date) : (s.settings.bed || '22:30'),
-  workStart: s.settings.workStart || '08:00', workEnd: s.settings.workEnd || '17:00',
-  workDays: s.settings.workDays || [1, 2, 3, 4, 5],
-});
-
-async function load(db, key, now) {
-  const rows = await db.read(key);
+async function load(env) {
+  const rows = await env.db.read(env.key);
   const state = buildState(rows);
   const tz = state.settings.timeZone || 'Europe/London';
-  const z = zonedNow(now, tz);
+  const z = zonedNow(env.now, tz);
   state.habits.forEach((h) => upgradeHabit(h, z.date));
-  planTasks(state, z.date); // works out which chunks fall on which day, as the app does
-  return { state, today: z.date, nowMin: z.minutes, tz };
+  let events = [];
+  let calNote = '';
+  const links = (state.settings.calendars || []).map((c) => c.url).filter(Boolean);
+  if (links.length) {
+    try {
+      const r = await (env.fetchCalendars || fetchCalendarsDefault)(links, { from: D.addDays(z.date, -7), to: D.addDays(z.date, 35), tz });
+      events = r.events;
+      const bad = r.results.filter((x) => !x.ok);
+      if (bad.length) calNote = `(Couldn't read ${bad.length} calendar link(s): ${bad.map((x) => x.error).join('; ')})`;
+    } catch (e) { calNote = `(Couldn't read the rota calendar: ${e.message})`; }
+  }
+  reflow(state, z.date, z.minutes, events); // places blocks exactly as the app does
+  return { state, today: z.date, nowMin: z.minutes, tz, events, calNote };
 }
 
+const taskRow = (t) => ({ kind: 'task', id: t.id, data: cleanTask(t) });
+const habitRow = (h) => ({ kind: 'habit', id: h.id, data: cleanHabit(h) });
 const dayRow = (date, data) => ({ kind: 'day', id: date, data });
 const fmtDate = (d, today) => {
   const rel = D.fmtDay(d, today);
   return rel === 'Today' || rel === 'Tomorrow' || rel === 'Yesterday' ? `${rel.toLowerCase()} (${D.fmtLong(d)})` : D.fmtLong(d);
 };
-const chunksOn = (s, d) => s.tasks.flatMap((t) => t.chunks.filter((c) => c.date === d).map((c) => ({ t, c })));
-const habitsOn = (s, d) => s.habits.filter((h) => isScheduled(h, d) && d >= (h.since || '0000'));
+const nextBlock = (t, today, nowMin) => visibleBlocks(t).filter((b) => !b.done && !isPast(b, today, nowMin)).sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start)[0];
+const openTasks = (s) => s.tasks.filter((t) => !t.archived && (taskLeft(t) > 0 || visibleBlocks(t).some((b) => !b.done))).sort((a, b) => a.deadline.localeCompare(b.deadline));
 
-function pickDate(args, today) {
-  const d = args?.date;
-  if (!d) return today;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error('date must be YYYY-MM-DD');
-  return d;
+function pickDate(v, today, name = 'date') {
+  if (!v) return today;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`${name} must be YYYY-MM-DD`);
+  return v;
+}
+function pickTime(v, name) {
+  const m = String(v ?? '').match(/^(\d{1,2}):(\d{2})$/);
+  if (!m || +m[1] > 24 || +m[2] > 59) throw new Error(`${name} must be HH:MM (24-hour)`);
+  return Math.min(24 * 60, +m[1] * 60 + +m[2]);
+}
+
+function placements(t, today) {
+  const vis = visibleBlocks(t).filter((b) => !b.done);
+  if (!vis.length) return 'nothing left to place';
+  return vis.map((b) => `${D.fmtDay(b.date, today)} ${hhmm(b.start)}–${hhmm(b.end)}${b.pinned ? ' (pinned)' : ''}`).join(', ');
 }
 
 // ---------- tools ----------
 
-function describeDay({ state: s, today, nowMin, tz }, date) {
-  const u = usual(s, date);
+function dayLines(ctx, date) {
+  const { state: s, today, nowMin, events } = ctx;
+  const items = itemsOn(s, date, events);
+  const out = [];
+  for (const it of items) {
+    if (it.kind === 'allday') { out.push(`- all day: ${it.label}`); continue; }
+    const t = `${hhmm(it.start)}–${hhmm(it.end)}`;
+    if (it.kind === 'event') out.push(`- ${t} ${it.label} (rota / calendar)`);
+    else if (it.kind === 'busy') out.push(`- ${t} ${it.label} (busy)`);
+    else if (it.kind === 'rest') out.push(`- ${t} kept free after a night shift`);
+    else if (it.kind === 'task') {
+      const st = it.block.done ? ' ✓ done' : isPast(it.block, today, nowMin) ? ' — time passed, not ticked' : '';
+      out.push(`- ${t} ${it.label} (part ${it.part} of ${it.parts}, due ${D.fmtDay(it.task.deadline, today)}${it.block.pinned ? ', pinned' : ''})${st}`);
+    } else if (it.kind === 'habit') out.push(`- ${t} ${it.label} (habit)${it.done ? ' ✓ done' : ''}`);
+  }
+  return out;
+}
+
+function describeDay(ctx, date) {
+  const { state: s, today, nowMin, tz, calNote } = ctx;
   const v = s.days[date] || {};
-  const lines = [];
-  const workDay = u.workDays.includes(D.weekday(date));
-  lines.push(`Date: ${fmtDate(date, today)}${date === today ? `, time now ${toHHMM(nowMin)} (${tz})` : ''}.`);
-  lines.push(`Usual day: up ${u.wake}, bed ${u.bed}${s.settings.bedWeekend ? ` (Fri and Sat: ${s.settings.bedWeekend})` : ''}, work ${u.workStart}–${u.workEnd} on ${u.workDays.map((d) => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}. ${workDay ? 'This is a usual work day.' : 'Not a usual work day.'}`);
-  const ch = chunksOn(s, date);
-  lines.push(ch.length ? `Task chunks planned for this day:\n${ch.map(({ t, c }) => `- ${t.name} · ${chunkLabel(t, c)} (${c.minutes} min, task due ${D.fmtDay(t.deadline)})${c.done ? ' — done' : ''}`).join('\n')}` : 'No task chunks planned for this day.');
-  const hs = habitsOn(s, date);
-  lines.push(hs.length ? `Habits for this day:\n${hs.map((h) => `- ${h.name} (${AREAS[h.area]?.label || 'Habit'}, ${h.minutes} min${h.after ? `, after ${h.after}` : ''}${h.tiny ? `, 2-minute version: ${h.tiny}` : ''})${habitMark(h, date) ? ' — done' : ''}`).join('\n')}` : 'No habits scheduled.');
+  const lines = [`Date: ${fmtDate(date, today)}${date === today ? `, time now ${hhmm(nowMin)} (${tz})` : ''}. ${calNote}`.trim()];
+  const dl = dayLines(ctx, date);
+  lines.push(dl.length ? `On the calendar:\n${dl.join('\n')}` : 'Nothing on the calendar this day.');
+  if (date === today) {
+    const rv = reviewItems(s, today, nowMin);
+    if (rv.length) lines.push(`Waiting for the user to decide (past, not ticked; offer: did it / reschedule / drop, don't push):\n${rv.map((r) => r.kind === 'task' ? `- ${r.task.name}: ${D.fmtDay(r.block.date, today)} ${hhmm(r.block.start)}–${hhmm(r.block.end)}` : `- ${r.habit.name} (habit): ${D.fmtDay(r.date, today)}`).join('\n')}`);
+  }
   const any = s.habits.filter(isAnytime);
-  if (any.length) lines.push(`Anytime habits (only planned when the user asks; add one by putting its name in items):\n${any.map((h) => { const a = anytimeStats(h, today); return `- ${h.name} (${h.minutes} min${a.last ? `, last done ${a.daysSince === 0 ? 'today' : `${a.daysSince} day(s) ago`}` : ', not done yet'}, ${a.recent} in 30 days)${habitMark(h, date) ? ' — done this day' : ''}`; }).join('\n')}`);
-  const todos = v.todos || [];
-  if (todos.length) lines.push(`To-dos already on this day:\n${todos.map((t) => `- ${t.text}${t.kind ? ` [${t.kind}]` : ''}${t.done ? ' — done' : ''}`).join('\n')}`);
-  if (v.plan) lines.push(`A plan is already saved for this day:\n${timelineText(v.plan.blocks, s, date)}`);
-  const carry = [];
-  for (let i = 1; i <= 3; i++) for (const t of s.days[D.addDays(date, -i)]?.todos || []) if (!t.done && ['one', 'important'].includes(t.kind) && !carry.includes(t.text)) carry.push(t.text);
-  if (carry.length) lines.push(`Unfinished important things from the last few days (offer, don't push): ${carry.join('; ')}.`);
+  if (any.length) lines.push(`Anytime habits (placed only when the user asks, with move_block):\n${any.map((h) => { const a = anytimeStats(h, today); return `- ${h.name} (${h.minutes} min${a.last ? `, last done ${a.daysSince === 0 ? 'today' : `${a.daysSince} day(s) ago`}` : ', not done yet'})`; }).join('\n')}`);
   const target = s.settings.gymTarget || 3;
   const g = gymStreak(s, today, target);
-  lines.push(`Gym: ${g.thisWeek} of ${target} sessions this week${g.weeks ? `, ${g.weeks}-week streak` : ''}. ${v.gym ? 'Gym logged for this day.' : ''}`);
+  lines.push(`Gym: ${g.thisWeek} of ${target} this week${g.weeks ? `, ${g.weeks}-week streak` : ''}.${v.gym ? ' Logged for this day.' : ''}`);
   lines.push(`Calories: limit ${s.settings.calMax || 1800}/day; ${v.cal === 'in' ? 'stayed under on this day' : v.cal === 'over' ? 'went over on this day' : 'not logged for this day'}; ${calStreak(s, today)}-day run.`);
   const kg = bodySeries(s, 'kg', today, 30);
-  if (kg.length) lines.push(`Weight: latest ${kg[kg.length - 1].v} kg (${D.fmtDay(kg[kg.length - 1].d)}), 7-day average ${kg[kg.length - 1].avg.toFixed(1)} kg.`);
-  const open = s.tasks.filter((t) => t.chunks.some((c) => !c.done)).sort((a, b) => a.deadline.localeCompare(b.deadline));
-  if (open.length) lines.push(`Open tasks:\n${open.map((t) => `- ${t.name}: due ${D.fmtDay(t.deadline)}, ${t.chunks.filter((c) => !c.done).length} of ${t.chunks.length} chunks left`).join('\n')}`);
+  if (kg.length) lines.push(`Weight: latest ${kg[kg.length - 1].v} kg (${D.fmtDay(kg[kg.length - 1].d)}).`);
+  const open = openTasks(s);
+  if (open.length) lines.push(`Open tasks:\n${open.map(taskSummary(ctx)).join('\n')}`);
   return lines.join('\n\n');
 }
 
-function blockDone(b, s, date) {
-  const todos = s.days[date]?.todos || [];
-  if (b.type === 'item') return !!todos.find((t) => t.id === b.ref)?.done;
-  if (b.type === 'sweep') return b.ref.split(',').every((id) => todos.find((t) => t.id === id)?.done);
-  if (b.type === 'chunk') return !!s.tasks.flatMap((t) => t.chunks).find((c) => c.id === b.ref)?.done;
-  if (b.type === 'habit') { const h = s.habits.find((x) => x.id === b.ref); return !!(h && habitMark(h, date)); }
-  return false;
-}
-
-function timelineText(blocks, s, date) {
-  const tag = { one: ' ⭐ One Thing', fun: ' (fun, protected)', busy: ' (fixed)' };
-  return blocks.map((b) => `${toHHMM(b.start)}–${toHHMM(b.end)}  ${b.label}${tag[b.kind] || ''}${s && blockDone(b, s, date) ? ' ✓' : ''}`).join('\n');
-}
-
-const KINDS = ['one', 'important', 'small', 'fun'];
-const DEFAULT_MIN = { one: 90, important: 45, small: 5, fun: 90 };
-const hhmm = (x, name) => {
-  if (!/^\d{1,2}:\d{2}$/.test(String(x || ''))) throw new Error(`${name} must be HH:MM (24-hour)`);
-  const m = toMin(x);
-  return name === 'bed' && m < 6 * 60 ? m + 24 * 60 : m; // a bedtime after midnight
+const taskSummary = ({ today, nowMin }) => (t) => {
+  const nb = nextBlock(t, today, nowMin);
+  return `- ${t.name}: due ${D.fmtDay(t.deadline, today)}, ${D.fmtMinutes(taskDoneMinutes(t))} of ${D.fmtMinutes(t.totalMinutes)} done${nb ? `, next ${D.fmtDay(nb.date, today)} ${hhmm(nb.start)}` : ''}${t.unplaced ? `, ${D.fmtMinutes(t.unplaced)} doesn't fit before the deadline` : ''}${t.overdue ? ', deadline passed' : ''}`;
 };
 
-/** Turn the arguments into a plan, exactly as the app's "Plan my day" would. */
-function buildPlan(ctx, args) {
-  const { state: s, today, nowMin } = ctx;
-  const date = pickDate(args, today);
-  const u = usual(s, date);
-  const wake = args.wake || u.wake;
-  const bed = args.bed || u.bed;
-  hhmm(wake, 'wake'); hhmm(bed, 'bed');
-  const busy = (args.busy || []).map((b) => ({ label: String(b.label || 'Busy').slice(0, 60), from: hhmm(b.from, 'busy.from'), to: hhmm(b.to, 'busy.to') })).filter((b) => b.to > b.from);
-  if (!args.day_off && !busy.some((b) => /work|theatre|clinic|shift|on call|ward/i.test(b.label)) && u.workDays.includes(D.weekday(date))) {
-    busy.unshift({ label: 'Work', from: toMin(u.workStart), to: toMin(u.workEnd) });
+function describeWeek(ctx, start) {
+  const { today, calNote } = ctx;
+  const lines = [];
+  for (let i = 0; i < 7; i++) {
+    const d = D.addDays(start, i);
+    const dl = dayLines(ctx, d);
+    lines.push(`${fmtDate(d, today)}:\n${dl.length ? dl.join('\n') : '- free'}`);
   }
-  // an item named like an anytime habit becomes that habit's block, so ticking it counts in Progress
-  const anytime = s.habits.filter(isAnytime);
-  const asHabit = [];
-  const items = (args.items || []).filter((it) => {
-    const m = anytime.length && bestMatch(it.text, anytime.map((h) => ({ name: h.name, h })));
-    if (m && !habitMark(m.h, date)) { asHabit.push({ id: m.h.id, text: m.h.name, minutes: Math.round(+it.minutes || m.h.minutes), wake: false, at: it.at }); return false; }
-    return true;
-  }).map((it) => {
-    if (!KINDS.includes(it.kind)) throw new Error(`item kind must be one of ${KINDS.join(', ')}`);
-    return { id: uid(), kind: it.kind, text: String(it.text || '').trim().slice(0, 120), minutes: Math.max(5, Math.min(480, Math.round(+it.minutes || DEFAULT_MIN[it.kind]))), at: it.at ? hhmm(it.at, 'item.at') : null };
-  }).filter((it) => it.text);
-  // items pinned to a time are placed first; everything else plans around them
-  for (const h of asHabit) if (h.at) items.push({ id: uid(), kind: 'important', text: h.text, minutes: h.minutes, at: hhmm(h.at, 'item.at'), habitRef: h.id });
-  const pinned = items.filter((i) => i.at != null);
-  const free = items.filter((i) => i.at == null);
-  const busyForPlan = [...busy, ...pinned.map((i) => ({ label: i.text, from: i.at, to: i.at + i.minutes }))];
-  const chunks = chunksOn(s, date).filter(({ c }) => !c.done).map(({ t, c }) => ({ id: c.id, text: `${t.name} · ${chunkLabel(t, c).split(':')[0]}`, minutes: c.minutes }));
-  const hasFun = items.some((i) => i.kind === 'fun');
-  const habits = habitsOn(s, date).filter((h) => !habitMark(h, date)).filter((h) => !(hasFun && h.area === 'fun'))
-    .map((h) => ({ id: h.id, text: h.name, minutes: h.minutes, wake: /wake/i.test(h.after || '') }))
-    .concat(asHabit.filter((h) => !h.at));
-  const result = planDay({ wake, bed, now: date === today && nowMin > toMin(wake) ? nowMin : null, busy: busyForPlan, items: free, chunks, habits, lighter: !!args.lighter });
-  // put pinned items back as their own blocks (not as "busy")
-  const blocks = result.blocks.map((b) => {
-    const p = b.kind === 'busy' && pinned.find((i) => i.at === b.start && i.text === b.label);
-    if (p?.habitRef) return { start: p.at, end: p.at + p.minutes, type: 'habit', ref: p.habitRef, label: p.text, kind: 'habit' };
-    return p ? { start: p.at, end: p.at + p.minutes, type: 'item', ref: p.id, label: p.text, kind: p.kind } : b;
-  });
-  return { date, wake, bed, busy, items: items.filter((i) => !i.habitRef), blocks, later: result.later.map((x) => x.text || x.label).filter(Boolean), lighter: !!args.lighter };
+  return `${calNote ? `${calNote}\n\n` : ''}${lines.join('\n\n')}`;
 }
 
 const TOOLS = [
   {
     name: 'get_day',
-    description: "Read the user's day from Daily Chunker: usual hours, task chunks due, habits (done or not), to-dos, any saved plan, unfinished things from recent days, gym count this week, calories and weight, and open tasks. Call this first when the user talks about their day.",
-    inputSchema: { type: 'object', properties: { date: { type: 'string', description: 'YYYY-MM-DD; defaults to today in the user\'s time zone' } }, additionalProperties: false },
-    annotations: { title: 'Read my day', readOnlyHint: true },
+    description: "Read a day from Daily Chunker: shifts from the rota, busy times, task blocks (with times, done or not), habits, things from earlier waiting for a decision, gym/calories/weight and open tasks. Call this first when the user talks about their day.",
+    inputSchema: { type: 'object', properties: { date: { type: 'string', description: 'YYYY-MM-DD; defaults to today' } }, additionalProperties: false },
+    annotations: { title: 'Read a day', readOnlyHint: true },
   },
   {
-    name: 'preview_day_plan',
-    description: "Suggest a timeline for a day without saving it, using the app's rules: the One Thing in the earliest long free stretch, important jobs and task chunks next, small jobs batched into one sweep, fun protected in the evening, a wind-down before bed, never packed full. Today's habits and chunks are added automatically. On usual work days, work hours are assumed unless day_off is true or busy already has work. Show the result to the user and adjust before saving.",
-    inputSchema: {
-      type: 'object',
-      properties: {
-        date: { type: 'string', description: 'YYYY-MM-DD; defaults to today' },
-        items: {
-          type: 'array',
-          description: 'What the user wants to do. At most one "one".',
-          items: {
-            type: 'object',
-            properties: {
-              text: { type: 'string', description: 'Short, starting with a verb, in the user\'s words' },
-              kind: { type: 'string', enum: KINDS, description: 'one = the single most important task; important; small = quick errand; fun = to enjoy or rest' },
-              minutes: { type: 'integer', description: 'How long, if known. Defaults: one 90, important 45, small 5, fun 90' },
-              at: { type: 'string', description: 'HH:MM (24-hour) to pin it to a time, e.g. when the user asks to move it' },
-            },
-            required: ['text', 'kind'],
-            additionalProperties: false,
-          },
-        },
-        busy: {
-          type: 'array',
-          description: 'Fixed commitments: work, theatre, clinic, on call, appointments.',
-          items: { type: 'object', properties: { label: { type: 'string' }, from: { type: 'string', description: 'HH:MM' }, to: { type: 'string', description: 'HH:MM' } }, required: ['label', 'from', 'to'], additionalProperties: false },
-        },
-        day_off: { type: 'boolean', description: 'True if not working today (stops usual work hours being assumed)' },
-        wake: { type: 'string', description: 'HH:MM; defaults to their usual' },
-        bed: { type: 'string', description: 'HH:MM; defaults to their usual' },
-        lighter: { type: 'boolean', description: 'A lighter day: keeps the One Thing and lets more wait' },
-      },
-      required: ['items'],
-      additionalProperties: false,
-    },
-    annotations: { title: 'Suggest a plan', readOnlyHint: true },
-  },
-  {
-    name: 'save_day_plan',
-    description: 'Save a day plan into Daily Chunker (same arguments as preview_day_plan). The tasks become that day\'s to-dos and the timeline appears on Today on all their devices. Replaces an earlier plan for that day; ticked items stay ticked. Only call once the user is happy with the plan or has said to go ahead.',
-    inputSchema: null, // filled in below (same as preview)
-    annotations: { title: 'Save the plan', readOnlyHint: false, destructiveHint: false },
+    name: 'get_week',
+    description: 'Read seven days of the calendar (shifts, busy times, task blocks, habits), starting from a date (default today).',
+    inputSchema: { type: 'object', properties: { start: { type: 'string', description: 'YYYY-MM-DD; defaults to today' } }, additionalProperties: false },
+    annotations: { title: 'Read the week', readOnlyHint: true },
   },
   {
     name: 'add_task',
-    description: 'Add a task with a deadline. The app splits it into 10- or 30-minute chunks, spreads them over the days before the deadline (finishing a day early) and shows today\'s chunk on Today.',
+    description: 'Add a task with a deadline and total time. The app splits it into blocks and places them in free time before the deadline (around shifts, finishing a day early when it can). Returns where the blocks went.',
     inputSchema: {
       type: 'object',
       properties: {
         name: { type: 'string' },
         deadline: { type: 'string', description: 'YYYY-MM-DD' },
-        minutes: { type: 'integer', description: 'Total effort in minutes' },
-        chunk_minutes: { type: 'integer', enum: [10, 30], description: 'Default 30' },
+        minutes: { type: 'integer', description: 'Total time needed, in minutes' },
         priority: { type: 'string', enum: ['normal', 'high'] },
+        min_block: { type: 'integer', description: 'Shortest block in minutes (default 30)' },
+        max_block: { type: 'integer', description: 'Longest block in minutes (default 120)' },
       },
       required: ['name', 'deadline', 'minutes'],
       additionalProperties: false,
@@ -245,22 +191,71 @@ const TOOLS = [
   },
   {
     name: 'update_task',
-    description: 'Change an existing task: new deadline, total time, chunk size, priority or name; or remove it. Find it by name (matched loosely). Done chunks are kept when the time changes. Ask the user before removing a task.',
+    description: 'Change a task, found by name (matched loosely): deadline, total time, block sizes, priority or name; or remove it. Done work is kept. Ask the user before removing a task.',
     inputSchema: {
       type: 'object',
       properties: {
-        task: { type: 'string', description: 'The task name, or part of it' },
-        deadline: { type: 'string', description: 'New deadline, YYYY-MM-DD' },
-        minutes: { type: 'integer', description: 'New total effort in minutes' },
-        chunk_minutes: { type: 'integer', enum: [10, 30] },
+        task: { type: 'string', description: 'The task name, roughly' },
+        deadline: { type: 'string', description: 'YYYY-MM-DD' },
+        minutes: { type: 'integer', description: 'New total time in minutes' },
+        min_block: { type: 'integer' },
+        max_block: { type: 'integer' },
         priority: { type: 'string', enum: ['normal', 'high'] },
-        rename: { type: 'string', description: 'A new name' },
-        remove: { type: 'boolean', description: 'Remove the task completely (only after the user confirms)' },
+        rename: { type: 'string' },
+        remove: { type: 'boolean', description: 'Delete the task (ask first)' },
       },
       required: ['task'],
       additionalProperties: false,
     },
     annotations: { title: 'Change a task', readOnlyHint: false, destructiveHint: true },
+  },
+  {
+    name: 'move_block',
+    description: 'Put a task (its next block, or the block on from_date) or a habit at a specific day and time. It is pinned there and everything else re-fits around it. Also use this to add an anytime habit to a day.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        what: { type: 'string', description: 'Task or habit name, roughly' },
+        date: { type: 'string', description: 'YYYY-MM-DD' },
+        at: { type: 'string', description: 'Start time HH:MM (24-hour)' },
+        minutes: { type: 'integer', description: 'Length; defaults to the block’s current length' },
+        from_date: { type: 'string', description: 'Optional: move the block that is on this date' },
+      },
+      required: ['what', 'date', 'at'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Move a block', readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'add_busy',
+    description: 'Block out a time on a day (an appointment, an extra shift, dinner plans) so tasks are placed around it. Regular shifts come from the rota calendar automatically.',
+    inputSchema: {
+      type: 'object',
+      properties: { date: { type: 'string', description: 'YYYY-MM-DD' }, from: { type: 'string', description: 'HH:MM' }, to: { type: 'string', description: 'HH:MM' }, label: { type: 'string' } },
+      required: ['date', 'from', 'to'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Add a busy time', readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'mark_done',
+    description: 'Tick things off by name: task blocks (on the date, or the most recent unticked one) and habits. Names are matched loosely.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        date: { type: 'string', description: 'YYYY-MM-DD; defaults to today' },
+        things: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['things'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Tick things off', readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'reschedule',
+    description: "For a task whose block time passed without being done: take those missed blocks off and find new time before the deadline. Use when the user says they didn't get to something.",
+    inputSchema: { type: 'object', properties: { task: { type: 'string' } }, required: ['task'], additionalProperties: false },
+    annotations: { title: 'Reschedule missed work', readOnlyHint: false, destructiveHint: false },
   },
   {
     name: 'log_checkin',
@@ -279,28 +274,12 @@ const TOOLS = [
     annotations: { title: 'Log a check-in', readOnlyHint: false, destructiveHint: false },
   },
   {
-    name: 'mark_done',
-    description: 'Tick things off for a day by name: to-dos, habits or task chunks. Names are matched loosely ("the bed" matches "Make my bed").',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        date: { type: 'string', description: 'YYYY-MM-DD; defaults to today' },
-        things: { type: 'array', items: { type: 'string' } },
-        two_minute_version: { type: 'boolean', description: 'For habits: they did the tiny version (still counts)' },
-      },
-      required: ['things'],
-      additionalProperties: false,
-    },
-    annotations: { title: 'Tick things off', readOnlyHint: false, destructiveHint: false },
-  },
-  {
     name: 'get_progress',
-    description: "How the user's systems are going: consistency over 4 weeks (and where Pip the mouse is on the mountain), habit streaks (never-miss-twice), gym weeks, calorie run, weight range, and identity votes this month.",
+    description: "How the user's systems are going: consistency over 4 weeks (and where Pip the mouse is on the mountain), habit streaks, gym weeks, calorie run, weight range, identity votes this month.",
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'See progress', readOnlyHint: true },
   },
 ];
-TOOLS.find((t) => t.name === 'save_day_plan').inputSchema = TOOLS.find((t) => t.name === 'preview_day_plan').inputSchema;
 
 const words = (s) => String(s).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length > 2 && !['the', 'and', 'for', 'my', 'did', 'done', 'with'].includes(w));
 function bestMatch(query, options) {
@@ -315,75 +294,152 @@ function bestMatch(query, options) {
   }
   return score >= 0.5 ? best : null;
 }
+const blockLen = (v, name) => { const m = Math.round(+v); if (!(m >= 10 && m <= 480)) throw new Error(`${name} must be between 10 and 480 minutes`); return m; };
 
-async function callTool(name, args, { db, key, now }) {
-  const ctx = await load(db, key, now);
-  const { state: s, today } = ctx;
+async function callTool(name, args, env) {
+  const ctx = await load(env);
+  const { state: s, today, nowMin, events } = ctx;
+  const { db, key } = env;
   args ||= {};
+  const refit = () => reflow(s, today, nowMin, events);
+  const findTask = (q) => bestMatch(q, s.tasks.map((t) => ({ name: t.name, t })))?.t;
+  const noTask = (q) => `Couldn't find a task called "${q}". Open tasks: ${openTasks(s).map((t) => t.name).join('; ') || 'none'}.`;
 
-  if (name === 'get_day') return describeDay(ctx, pickDate(args, today));
-
-  if (name === 'preview_day_plan' || name === 'save_day_plan') {
-    const p = buildPlan(ctx, args);
-    const text = `${timelineText(p.blocks)}${p.later.length ? `\n\nNot today (that's fine): ${p.later.join(', ')}.` : ''}`;
-    if (name === 'preview_day_plan') return `Suggested plan for ${fmtDate(p.date, today)}:\n${text}`;
-    const v = { ...(s.days[p.date] || {}) };
-    const old = new Set(v.plan?.items || []);
-    const keep = (v.todos || []).filter((t) => !old.has(t.id) || t.done);
-    const fresh = p.items.map((i) => ({ id: i.id, text: i.text, done: !!keep.find((t) => !t.done && t.text === i.text)?.done, kind: i.kind, minutes: i.minutes }));
-    v.todos = [...keep.filter((t) => !fresh.some((f) => f.text === t.text && !t.done)), ...fresh];
-    v.plan = {
-      at: now.toISOString(), wake: p.wake, bed: p.bed, busy: p.busy, lighter: p.lighter, via: 'claude',
-      items: fresh.map((f) => f.id), blocks: p.blocks.map(({ start, end, type, ref, label, kind }) => ({ start, end, type, ref, label, kind })), later: p.later,
-    };
-    await db.write(key, [dayRow(p.date, v)]);
-    return `Saved. The plan for ${fmtDate(p.date, today)} is in Daily Chunker now (it syncs to their devices within a few seconds):\n${text}`;
-  }
+  if (name === 'get_day') return describeDay(ctx, pickDate(args.date, today));
+  if (name === 'get_week') return describeWeek(ctx, pickDate(args.start, today, 'start'));
 
   if (name === 'add_task') {
-    const deadline = pickDate({ date: args.deadline }, today);
+    const deadline = pickDate(args.deadline, today, 'deadline');
     const minutes = Math.round(+args.minutes);
     if (!(minutes > 0 && minutes <= 6000)) throw new Error('minutes must be between 1 and 6000');
-    const size = args.chunk_minutes === 10 ? 10 : 30;
+    const minBlock = args.min_block ? blockLen(args.min_block, 'min_block') : 30;
+    const maxBlock = Math.max(minBlock, args.max_block ? blockLen(args.max_block, 'max_block') : 120);
     const used = [...s.tasks, ...s.habits].map((x) => x.tint).filter(Boolean);
     const t = {
-      id: uid(), name: String(args.name).trim().slice(0, 120), deadline, totalMinutes: minutes, chunkSize: size,
-      priority: args.priority === 'high' ? 'high' : 'normal', createdAt: today, chunks: buildChunks(minutes, size), tint: TINTS[used.length % TINTS.length],
+      id: uid(), name: String(args.name).trim().slice(0, 120), deadline, totalMinutes: minutes, minBlock, maxBlock,
+      priority: args.priority === 'high' ? 'high' : 'normal', createdAt: today, tint: TINTS[used.length % TINTS.length], blocks: [],
     };
     s.tasks.push(t);
-    planTasks(s, today);
-    await db.write(key, [{ kind: 'task', id: t.id, data: cleanTask(t) }]);
-    const dates = t.chunks.map((c) => c.date).filter(Boolean).sort();
-    const left = t.chunks.filter((c) => !c.date).length;
-    return `Added "${t.name}" (due ${D.fmtLong(deadline)}): ${t.chunks.length} chunks of up to ${size} min${dates.length ? `, from ${D.fmtDay(dates[0], today)} to ${D.fmtDay(dates[dates.length - 1], today)}` : ''}.${left ? ` ${left} chunk(s) don't fit before the deadline yet; the app offers to move the deadline or raise the daily limit.` : ' It finishes a day before the deadline.'}`;
+    refit();
+    await db.write(key, [taskRow(t)]);
+    return `Added "${t.name}" (${D.fmtMinutes(minutes)}, due ${D.fmtLong(deadline)}). Planned: ${placements(t, today)}.${t.unplaced ? ` ${D.fmtMinutes(t.unplaced)} doesn't fit before the deadline yet: suggest a later deadline or longer blocks.` : ''}`;
   }
 
   if (name === 'update_task') {
-    const found = bestMatch(args.task, s.tasks.map((t) => ({ name: t.name, t })));
-    if (!found) return `Couldn't find a task called "${args.task}". Open tasks: ${s.tasks.filter((t) => t.chunks.some((c) => !c.done)).map((t) => t.name).join('; ') || 'none'}.`;
-    const t = found.t;
+    const t = findTask(args.task);
+    if (!t) return noTask(args.task);
     if (args.remove) {
       await db.write(key, [{ kind: 'task', id: t.id, deleted: true }]);
       return `Removed "${t.name}".`;
     }
     const changes = [];
-    if (args.deadline) { t.deadline = pickDate({ date: args.deadline }, today); changes.push(`deadline ${D.fmtLong(t.deadline)}`); }
+    if (args.deadline) { t.deadline = pickDate(args.deadline, today, 'deadline'); changes.push(`deadline ${D.fmtLong(t.deadline)}`); }
     if (args.rename) { t.name = String(args.rename).trim().slice(0, 120); changes.push(`renamed to "${t.name}"`); }
     if (args.priority) { t.priority = args.priority === 'high' ? 'high' : 'normal'; changes.push(`${t.priority} priority`); }
-    const resplit = (args.minutes && +args.minutes !== t.totalMinutes) || (args.chunk_minutes && args.chunk_minutes !== t.chunkSize);
-    if (args.minutes) { const m = Math.round(+args.minutes); if (!(m > 0 && m <= 6000)) throw new Error('minutes must be between 1 and 6000'); t.totalMinutes = m; changes.push(`${m} minutes in total`); }
-    if (args.chunk_minutes) { t.chunkSize = args.chunk_minutes === 10 ? 10 : 30; changes.push(`${t.chunkSize}-minute chunks`); }
-    if (resplit) t.chunks = buildChunks(t.totalMinutes, t.chunkSize, t.chunks);
+    if (args.minutes) { const m = Math.round(+args.minutes); if (!(m > 0 && m <= 6000)) throw new Error('minutes must be between 1 and 6000'); t.totalMinutes = m; changes.push(`${D.fmtMinutes(m)} in total`); }
+    if (args.min_block) { t.minBlock = blockLen(args.min_block, 'min_block'); changes.push(`blocks at least ${t.minBlock} min`); }
+    if (args.max_block) { t.maxBlock = blockLen(args.max_block, 'max_block'); changes.push(`blocks up to ${t.maxBlock} min`); }
+    t.maxBlock = Math.max(t.minBlock || 30, t.maxBlock || 120);
     if (!changes.length) return 'Nothing to change.';
-    planTasks(s, today);
-    await db.write(key, [{ kind: 'task', id: t.id, data: cleanTask(t) }]);
-    const left = t.chunks.filter((c) => !c.done);
-    const dates = left.map((c) => c.date).filter(Boolean).sort();
-    return `Updated "${t.name}": ${changes.join(', ')}. ${left.length} chunk(s) left${dates.length ? `, planned ${D.fmtDay(dates[0], today)}${dates.length > 1 ? ` to ${D.fmtDay(dates[dates.length - 1], today)}` : ''}` : ''}${t.unplaced ? `; ${t.unplaced} don't fit before the deadline yet` : ''}.`;
+    refit();
+    await db.write(key, [taskRow(t)]);
+    return `Updated "${t.name}": ${changes.join(', ')}. Planned: ${placements(t, today)}.${t.unplaced ? ` ${D.fmtMinutes(t.unplaced)} doesn't fit before the deadline yet.` : ''}`;
+  }
+
+  if (name === 'move_block') {
+    const date = pickDate(args.date, today);
+    const start = pickTime(args.at, 'at');
+    const opts = [...s.tasks.map((t) => ({ name: t.name, t })), ...s.habits.map((h) => ({ name: h.name, h }))];
+    const m = bestMatch(args.what, opts);
+    if (!m) return `Couldn't find "${args.what}". Tasks: ${openTasks(s).map((t) => t.name).join('; ') || 'none'}. Habits: ${s.habits.map((h) => h.name).join('; ') || 'none'}.`;
+    if (m.t) {
+      const t = m.t;
+      const from = args.from_date ? pickDate(args.from_date, today, 'from_date') : null;
+      let b = visibleBlocks(t).find((x) => !x.done && (from ? x.date === from : !isPast(x, today, nowMin)))
+        || (!from && visibleBlocks(t).find((x) => !x.done));
+      const len = args.minutes ? blockLen(args.minutes, 'minutes') : b ? b.end - b.start : Math.min(t.maxBlock || 120, Math.max(taskLeft(t), t.minBlock || 30));
+      if (!b) { b = { id: `${t.id}-${date}-${start}` }; t.blocks.push(b); }
+      Object.assign(b, { date, start, end: Math.min(24 * 60, start + len), pinned: true });
+      delete b.kept;
+      refit();
+      await db.write(key, [taskRow(t)]);
+      return `Pinned "${t.name}" to ${fmtDate(date, today)} ${hhmm(start)}–${hhmm(b.end)}. Rest of it: ${placements(t, today)}.`;
+    }
+    const h = m.h;
+    const len = args.minutes ? blockLen(args.minutes, 'minutes') : h.minutes || 30;
+    for (const [d, p] of Object.entries(h.placed || {})) if (d === args.from_date && !h.log?.[d]) delete h.placed[d];
+    h.placed = { ...(h.placed || {}), [date]: { start, end: Math.min(24 * 60, start + len), pinned: true } };
+    refit();
+    await db.write(key, [habitRow(h)]);
+    return `${h.name}: ${fmtDate(date, today)} ${hhmm(start)}–${hhmm(Math.min(24 * 60, start + len))}.`;
+  }
+
+  if (name === 'add_busy') {
+    const date = pickDate(args.date, today);
+    const from = pickTime(args.from, 'from');
+    const to = pickTime(args.to, 'to');
+    if (to <= from) throw new Error('to must be after from');
+    const v = { ...(s.days[date] || {}) };
+    v.busy = [...(v.busy || []), { id: uid(), label: String(args.label || 'Busy').trim().slice(0, 60), start: from, end: to }];
+    s.days[date] = v;
+    const before = new Map(s.tasks.map((t) => [t.id, JSON.stringify(t.blocks)]));
+    refit();
+    const clash = s.tasks.filter((t) => visibleBlocks(t).some((b) => b.pinned && !b.done && b.date === date && b.start < to && b.end > from));
+    await db.write(key, [dayRow(date, v)]);
+    const moved = s.tasks.filter((t) => before.get(t.id) !== JSON.stringify(t.blocks)).map((t) => t.name);
+    return `Blocked ${fmtDate(date, today)} ${hhmm(from)}–${hhmm(to)}${args.label ? ` (${v.busy[v.busy.length - 1].label})` : ''}.${moved.length ? ` Re-fitted: ${moved.join(', ')}.` : ''}${clash.length ? ` Note: ${clash.map((t) => t.name).join(', ')} is pinned at that time; offer to move it.` : ''}`;
+  }
+
+  if (name === 'mark_done') {
+    const date = pickDate(args.date, today);
+    const rows = new Map();
+    const hit = [];
+    const miss = [];
+    for (const q of args.things || []) {
+      const opts = [...s.tasks.map((t) => ({ name: t.name, t })), ...s.habits.map((h) => ({ name: h.name, h }))];
+      const m = bestMatch(q, opts);
+      if (!m) { miss.push(q); continue; }
+      if (m.t) {
+        const t = m.t;
+        const undone = visibleBlocks(t).filter((b) => !b.done);
+        const b = undone.find((x) => x.date === date)
+          || undone.filter((x) => isPast(x, today, nowMin)).pop()
+          || undone[0];
+        if (!b) { hit.push(`${t.name} (already all done)`); continue; }
+        Object.assign(b, { done: true, doneOn: date });
+        if (b.date > date) {
+          // done earlier than planned: it moves to the day it was done (ending now, if that's today)
+          const len = b.end - b.start;
+          const end = date === today ? Math.max(len, nowMin) : b.end;
+          Object.assign(b, { date, start: end - len, end, pinned: true });
+        }
+        rows.set(`task:${t.id}`, t);
+        hit.push(`${t.name} (${hhmm(b.start)}–${hhmm(b.end)} block)`);
+      } else {
+        const h = m.h;
+        h.log = { ...(h.log || {}), [date]: true };
+        rows.set(`habit:${h.id}`, h);
+        hit.push(h.name);
+      }
+    }
+    refit();
+    if (rows.size) await db.write(key, [...rows.entries()].map(([k, x]) => (k.startsWith('task') ? taskRow(x) : habitRow(x))));
+    return `${hit.length ? `Ticked: ${hit.join('; ')}.` : 'Nothing ticked.'}${miss.length ? ` Couldn't find: ${miss.join('; ')} (call get_day to see the names).` : ''}`;
+  }
+
+  if (name === 'reschedule') {
+    const t = findTask(args.task);
+    if (!t) return noTask(args.task);
+    const missed = visibleBlocks(t).filter((b) => !b.done && isPast(b, today, nowMin));
+    if (!missed.length) return `Nothing missed for "${t.name}". Planned: ${placements(t, today)}.`;
+    t.blocks = t.blocks.filter((b) => !missed.includes(b));
+    refit();
+    await db.write(key, [taskRow(t)]);
+    return `Rescheduled ${missed.length} missed block(s) of "${t.name}". Now planned: ${placements(t, today)}.${t.unplaced ? ` ${D.fmtMinutes(t.unplaced)} doesn't fit before the deadline: suggest a later deadline.` : ''}`;
   }
 
   if (name === 'log_checkin') {
-    const date = pickDate(args, today);
+    const date = pickDate(args.date, today);
     const rows = [];
     const done = [];
     if (args.gym != null || args.calories_under != null) {
@@ -405,40 +461,6 @@ async function callTool(name, args, { db, key, now }) {
     return `Logged for ${fmtDate(date, today)}: ${done.join(', ')}.${args.gym ? ` Gym this week: ${g.thisWeek} of ${s.settings.gymTarget || 3}.` : ''}`;
   }
 
-  if (name === 'mark_done') {
-    const date = pickDate(args, today);
-    const v = { ...(s.days[date] || {}), todos: [...(s.days[date]?.todos || [])].map((t) => ({ ...t })) };
-    const options = [
-      ...v.todos.filter((t) => !t.done).map((t) => ({ name: t.text, kind: 'todo', ref: t })),
-      ...habitsOn(s, date).filter((h) => !habitMark(h, date)).map((h) => ({ name: h.name, kind: 'habit', ref: h })),
-      ...s.habits.filter((h) => isAnytime(h) && !habitMark(h, date)).map((h) => ({ name: h.name, kind: 'habit', ref: h })),
-      ...chunksOn(s, date).filter(({ c }) => !c.done).map(({ t, c }) => ({ name: `${t.name} ${chunkLabel(t, c)}`, kind: 'chunk', ref: { t, c } })),
-      ...s.tasks.flatMap((t) => { const c = t.chunks.find((x) => !x.done); return c ? [{ name: t.name, kind: 'chunk', ref: { t, c } }] : []; }),
-    ];
-    const rows = new Map();
-    const hit = [];
-    const miss = [];
-    for (const q of args.things || []) {
-      const m = bestMatch(q, options);
-      if (!m) { miss.push(q); continue; }
-      options.splice(options.indexOf(m), 1);
-      if (m.kind === 'todo') { m.ref.done = true; rows.set(`day:${date}`, dayRow(date, v)); hit.push(m.ref.text); }
-      if (m.kind === 'habit') {
-        const h = { ...m.ref, log: { ...(m.ref.log || {}), [date]: args.two_minute_version ? 'tiny' : true } };
-        rows.set(`habit:${h.id}`, { kind: 'habit', id: h.id, data: h });
-        hit.push(`${h.name}${args.two_minute_version ? ' (2-minute version)' : ''}`);
-      }
-      if (m.kind === 'chunk') {
-        const { t, c } = m.ref;
-        c.done = true; c.doneOn = date; c.date = date;
-        rows.set(`task:${t.id}`, { kind: 'task', id: t.id, data: cleanTask(t) });
-        hit.push(`${t.name} · ${chunkLabel(t, c)}`);
-      }
-    }
-    if (rows.size) await db.write(key, [...rows.values()]);
-    return `${hit.length ? `Ticked: ${hit.join('; ')}.` : 'Nothing ticked.'}${miss.length ? ` Couldn't find: ${miss.join('; ')} (call get_day to see the exact names).` : ''}`;
-  }
-
   if (name === 'get_progress') {
     const target = s.settings.gymTarget || 3;
     const score = consistency(s, today, target);
@@ -447,15 +469,15 @@ async function callTool(name, args, { db, key, now }) {
     const g = gymStreak(s, today, target);
     const kg = range(bodySeries(s, 'kg', today, 30));
     const v = votes(s, today.slice(0, 8) + '01', today);
-    const lines = [
+    return [
       `Consistency over 4 weeks: ${Math.round(score * 100)}%. Pip the mouse is at ${camp.name}${next ? `; next stop ${next.name} at ${Math.round(next.at * 100)}%` : ' (the summit)'}.`,
       `Gym: ${g.thisWeek} of ${target} this week; ${g.weeks}-week streak.`,
       `Calories: ${calStreak(s, today)}-day run under ${s.settings.calMax || 1800}.`,
       kg ? `Weight (30 days): ${kg.min}–${kg.max} kg, latest ${kg.latest.v} kg.` : 'No weigh-ins in the last 30 days.',
-      `Habits (streaks never break on one missed day):\n${s.habits.map((h) => `- ${h.name} (${AREAS[h.area]?.label}): ${habitStreak(h, today)} days`).join('\n')}`,
+      s.habits.length ? `Habits (streaks never break on one missed day):\n${s.habits.map((h) => `- ${h.name} (${AREAS[h.area]?.label}): ${habitStreak(h, today)} days`).join('\n')}` : 'No habits yet.',
       `Identity votes this month: ${Object.entries(v).filter(([, n]) => n).map(([a, n]) => `${AREAS[a].label} ${n}`).join(', ') || 'none yet'}.`,
-    ];
-    return lines.join('\n');
+      `Open tasks:\n${openTasks(s).map(taskSummary(ctx)).join('\n') || 'none'}`,
+    ].join('\n');
   }
 
   throw new Error(`Unknown tool: ${name}`);
@@ -491,7 +513,7 @@ export async function handleRpc(msg, env) {
 }
 
 /** The connector link carries the private key as its last path part: …/chunker-mcp/<key> */
-export async function handleHttp(req, { db, now = () => new Date() }) {
+export async function handleHttp(req, { db, now = () => new Date(), fetchCalendars }) {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST, GET, OPTIONS' } });
   const url = new URL(req.url);
   const key = url.searchParams.get('key') || url.pathname.split('/').filter(Boolean).pop();
@@ -502,7 +524,7 @@ export async function handleHttp(req, { db, now = () => new Date() }) {
   try { body = await req.json(); } catch { return json({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, 400); }
   // a wrong key fails at the first read, with a clear message
   try { await db.check(key); } catch (e) { return json({ jsonrpc: '2.0', id: body?.id ?? null, error: { code: -32001, message: e.message } }, 401); }
-  const env = { db, key, now: now() };
+  const env = { db, key, now: now(), fetchCalendars };
   if (Array.isArray(body)) {
     const out = (await Promise.all(body.map((m) => handleRpc(m, env)))).filter(Boolean);
     return out.length ? json(out) : new Response(null, { status: 202 });

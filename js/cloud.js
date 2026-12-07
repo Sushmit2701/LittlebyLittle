@@ -337,6 +337,13 @@ export async function rpc(name, args = {}) {
   catch (e) { throw e.offline ? new Error('You’re offline. Try again when you’re connected.') : e; }
 }
 
+/** Call one of the app's server functions (e.g. reading your rota link) as the signed-in person. */
+export async function callFunction(name, body = {}) {
+  if (!session() || !config()) throw new Error('Sign in to sync first.');
+  try { return await rest('/functions/v1/' + name, { method: 'POST', body }); }
+  catch (e) { throw e.offline ? new Error('You’re offline. Try again when you’re connected.') : e; }
+}
+
 // ---------- running in the background ----------
 let started = false;
 let timer = null;
