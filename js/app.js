@@ -809,7 +809,7 @@ function needsYou(now) {
     const id = r.kind === 'task' ? r.block.id : `${r.habit.id}|${r.date}`;
     const s = r.kind === 'task' ? r.block : r.slot;
     return `<div class="rv" style="${tint(r.kind === 'task' ? r.task.id : r.habit.id)}">
-      <div><b>${esc(label)}</b><small>Wasn’t ticked · ${D.fmtDay(d, today)} ${hhmm(s.start)} · ${s.end - s.start} min${r.kind === 'task' ? ` · due ${D.fmtDay(r.task.deadline, today).toLowerCase()}` : ''}</small></div>
+      <button class="rv-open" data-act="ag-open" data-k="${r.kind}" data-id="${esc(r.kind === 'task' ? r.block.id : r.habit.id)}" data-date="${d}"><b>${esc(label)}</b><small>Wasn’t ticked · ${D.fmtDay(d, today)} ${hhmm(s.start)} · ${s.end - s.start} min${r.kind === 'task' ? ` · due ${D.fmtDay(r.task.deadline, today).toLowerCase()}` : ''}</small></button>
       <div class="acts">
         <button class="btn btn-sm" data-act="rv-done" data-k="${r.kind}" data-id="${esc(id)}">✓ Did it</button>
         ${r.kind === 'task' ? `<button class="btn btn-sm" data-act="rv-later" data-id="${esc(id)}">Reschedule</button>` : ''}
@@ -817,14 +817,15 @@ function needsYou(now) {
       </div></div>`;
   });
   const tt = tight.map((t) => `<div class="rv tight" style="${tint(t.id)}">
-      <div><b>${esc(t.name)}</b><small><span class="warn">${D.fmtMinutes(t.unplaced)} doesn’t fit</span> · due ${D.fmtDay(t.deadline, today).toLowerCase()}</small></div>
+      <button class="rv-open" data-act="open-task" data-id="${t.id}"><b>${esc(t.name)}</b><small><span class="warn">${D.fmtMinutes(t.unplaced)} doesn’t fit</span> · due ${D.fmtDay(t.deadline, today).toLowerCase()} · tap to change</small></button>
       <div class="acts">
+        <button class="btn btn-sm" data-act="ob-done" data-id="${t.id}">✓ Did it</button>
         <button class="btn btn-sm" data-act="ob-job" data-id="${t.id}" title="No slot needed: do it whenever, at work or at home">Make it a job</button>
         <button class="btn btn-sm" data-act="ob-later" data-id="${t.id}">Due ${D.fmtDay(D.addDays(t.deadline < today ? today : t.deadline, 1), today).toLowerCase()}</button>
         <button class="btn btn-sm btn-quiet" data-act="ob-drop" data-id="${t.id}">Drop</button>
       </div></div>`);
   const cl = clashes.map(({ item, with: w }) => `<div class="rv" style="${item.kind === 'task' ? tint(item.task.id) : item.kind === 'habit' ? tint(item.habit.id) : '--c:var(--muted)'}">
-      <div><b>${esc(item.label)}</b><small><span class="warn">⚠ overlaps ${esc(w.label)}</span> · ${hhmm(item.start)}–${hhmm(item.end)}</small></div>
+      <button class="rv-open" data-act="ag-open" data-k="${item.kind}" data-id="${esc(item.kind === 'task' ? item.block.id : item.habit.id)}" data-date="${today}"><b>${esc(item.label)}</b><small><span class="warn">⚠ overlaps ${esc(w.label)}</span> · ${hhmm(item.start)}–${hhmm(item.end)}</small></button>
       <div class="acts"><button class="btn btn-sm" data-act="clash-move" data-k="${item.kind}" data-id="${esc(item.kind === 'task' ? item.block.id : item.kind === 'habit' ? `${item.habit.id}|${today}` : item.job.id)}">Find another time</button></div></div>`);
   const ms = missing.map((h) => `<div class="rv" style="${tint(h.id)}">
       <div><b>${esc(h.name)}</b><small>No free ${h.minutes} min today</small></div>
@@ -863,7 +864,7 @@ function renderToday() {
     return `<li class="ag ${it.kind} ${done ? 'is-done' : ''} ${i === nextIdx ? 'is-next' : ''}" style="${st}">
       <span class="t">${hhmm(it.start)}<small>${hhmm(it.end)}</small></span>
       ${tickBtn(it, today)}
-      <span class="ag-body"><b>${esc(it.label)}</b><span class="meta">${meta}${i === nextIdx ? ' · next up' : ''}</span></span>
+      <button class="ag-body" data-act="ag-open" data-k="${it.kind}" data-id="${esc(it.kind === 'task' ? it.block.id : it.kind === 'habit' ? it.habit.id : it.job.id)}" data-date="${today}"><b>${esc(it.label)}</b><span class="meta">${meta}${i === nextIdx ? ' · next up' : ''}</span></button>
       ${it.kind !== 'job' && !done ? `<button class="play" data-act="start-timer" data-k="${it.kind}" data-id="${it.kind === 'task' ? it.block.id : it.habit.id}" aria-label="Start a timer for ${esc(it.label)}">▶</button>` : '<span></span>'}
     </li>`;
   }).join('')}</ul>` : '';
@@ -1099,14 +1100,14 @@ function addSheet() {
     body = `<label class="field">What
         <span class="with-mic"><input class="input" id="t-name" name="name" value="${esc(e.name)}" placeholder="e.g. Prepare MDT presentation" autocomplete="off">${mic}</span>
         <span class="small muted" style="font-weight:600">Tip: say it all, e.g. “ST3 application by Wednesday, about 3 hours”.</span></label>
-      ${isNew ? `<div class="field">When${seg('t-set', e.when, [['auto', 'Find time for me'], ['fixed', 'I’ll pick the time']], 'data-k="when"')}</div>` : ''}
+      <div class="field">When${seg('t-set', e.when, [['auto', 'Find time for me'], ['fixed', 'I’ll pick the time']], 'data-k="when"')}</div>
       ${fixed ? `<div class="field">Day${dayChips('t-day', e.day)}</div>
         <div class="two">
           <label class="field">Start<input class="input" type="time" name="at" id="t-at" value="${e.at || hhmm(Math.min(22 * 60, Math.ceil((nowMin() + 15) / 15) * 15))}"></label>
           <label class="field">Takes<select class="input" name="length" id="t-len">${minuteOptions([5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240], +e.length)}</select></label>
         </div>
         <div class="field">Priority${seg('t-set', e.priority, [['normal', 'Normal'], ['high', 'High']], 'data-k="priority"')}</div>
-        <p class="small muted">It’s pinned there. Nothing moves it except you.</p>`
+        <p class="small muted">${isNew ? 'It’s pinned there. Nothing moves it except you.' : 'What’s left of it goes there, pinned. Work already done is kept.'}</p>`
       : `<div class="three">
           <label class="field">Due<input class="input" id="t-deadline" name="deadline" type="date" value="${e.deadline}"></label>
           <label class="field">Total time<select class="input" id="t-total" name="totalMinutes">${minuteOptions(TOTALS, e.totalMinutes)}</select></label>
@@ -1122,7 +1123,7 @@ function addSheet() {
   }
   const del = isNew ? '<span></span>' : ui.confirmDelete
     ? `<span class="row"><span class="small">Delete “${esc(e.name)}”?</span><button type="button" class="btn btn-sm" data-act="task-delete">Delete</button><button type="button" class="btn-text" data-act="task-keep">Keep</button></span>`
-    : `<span class="row">${existingJob && !existingJob.done ? '<button type="button" class="btn-text" data-act="job-tomorrow">Move to tomorrow</button>' : ''}<button type="button" class="btn-text" data-act="task-ask-delete">Delete</button></span>`;
+    : `<span class="row">${existingJob && !existingJob.done ? '<button type="button" class="btn-text" data-act="job-tomorrow">Move to tomorrow</button>' : ''}${existingTask && taskDoneMinutes(existingTask) < existingTask.totalMinutes ? `<button type="button" class="btn-text" data-act="ob-done" data-id="${existingTask.id}">✓ Did it all</button>` : ''}<button type="button" class="btn-text" data-act="task-ask-delete">Delete</button></span>`;
   openSheet(`${sheetHead(title)}
     <form id="task-form" class="stack">
       ${kind}${body}
@@ -1147,6 +1148,23 @@ function saveTaskDraft() {
     return;
   }
   const existing = taskById(e.id);
+  if (e.when === 'fixed' && existing) {
+    // put what's left at a time you choose: unticked blocks go, done work stays
+    const start = toMin(e.at || hhmm(Math.ceil((nowMin() + 15) / 15) * 15));
+    const len = +e.length || 30;
+    if (start + len > 24 * 60) return toast('That runs past midnight. Pick an earlier start.');
+    existing.name = e.name.trim();
+    existing.priority = e.priority;
+    existing.blocks = (existing.blocks || []).filter((b) => b.done || b.untimed);
+    existing.blocks.push({ id: `${existing.id}-${e.day}-${start}`, date: e.day, start, end: start + len, pinned: true });
+    existing.totalMinutes = taskDoneMinutes(existing) + len;
+    if (existing.deadline < e.day) existing.deadline = e.day;
+    existing.minBlock = Math.min(existing.minBlock || 30, len);
+    reflowNow();
+    closeSheet();
+    toast(`Moved: ${D.fmtDay(e.day, today)} ${hhmm(start)}–${hhmm(start + len)}.`);
+    return;
+  }
   if (e.when === 'fixed' && !existing) {
     const start = toMin(e.at || hhmm(Math.ceil((nowMin() + 15) / 15) * 15));
     const len = +e.length || 30;
@@ -1185,7 +1203,8 @@ function blockSheet(id, kind, date) {
         ${!b.done ? `<button class="btn" data-act="start-timer" data-k="task" data-id="${b.id}">▶ Start a ${b.end - b.start}-minute timer</button>` : ''}
         ${b.pinned && !b.done ? `<button class="btn" data-act="block-unpin" data-id="${b.id}">Let it move again (unpin)</button>` : ''}
         ${!b.done ? `<button class="btn" data-act="block-later" data-id="${b.id}">Not then: find another time</button>` : ''}
-        <button class="btn-text" data-act="open-task" data-id="${t.id}">Edit the whole task</button>
+        ${timeEdit('block-move', b.id, b.date, b.start, b.end - b.start)}
+        <button class="btn-text" data-act="open-task" data-id="${t.id}">Edit the whole task (due date, total time)</button>
       </div>`);
     return;
   }
@@ -1201,6 +1220,7 @@ function blockSheet(id, kind, date) {
         <button class="btn" data-act="start-timer" data-k="habit" data-id="${h.id}" data-date="${date}">▶ Start a ${p.end - p.start}-minute timer</button>
         ${p.pinned ? `<button class="btn" data-act="clash-move" data-k="habit" data-id="${h.id}|${date}">Let it find a free time</button>` : ''}
         <button class="btn" data-act="habit-skip" data-id="${h.id}" data-date="${date}">Skip this one</button>
+        ${timeEdit('habit-move', `${h.id}|${date}`, date, p.start, p.end - p.start)}
       </div>`);
     return;
   }
@@ -1212,6 +1232,17 @@ function blockSheet(id, kind, date) {
     openSheet(`${sheetHead(esc(b.label))}<p class="lede">${D.fmtLong(d)}, ${hhmm(b.start)}–${hhmm(b.end)}</p>
       <button class="btn" data-act="busy-remove" data-date="${d}" data-id="${bid}">Remove this busy time</button>`);
   }
+}
+/** Change a block's day, start and length right in its sheet (pinned there). */
+function timeEdit(act, id, date, start, len) {
+  const lens = [...new Set([5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, len])].sort((a, b) => a - b);
+  return `<div class="time-edit"><p class="eyebrow">Change the time</p>
+    <div class="te-row">
+      <input class="input" type="date" id="te-date" value="${date}" aria-label="Day">
+      <input class="input" type="time" id="te-start" value="${hhmm(start)}" aria-label="Start">
+      <select class="input" id="te-len" aria-label="Length">${lens.map((m) => `<option value="${m}" ${m === len ? 'selected' : ''}>${D.fmtMinutes(m)}</option>`).join('')}</select>
+      <button class="btn btn-sm" data-act="${act}" data-id="${esc(id)}">Save</button>
+    </div></div>`;
 }
 function openJob(id) {
   const j = jobById(id);
@@ -1464,6 +1495,15 @@ document.addEventListener('keydown', (e) => {
   if (el && e.key === 'Enter') { const k = el.dataset.kind; blockSheet(k === 'habit' ? el.dataset.block.split('|')[0] : el.dataset.block, k, el.dataset.date); }
 });
 
+function readTimeEdit() {
+  const date = $('#te-date')?.value;
+  const start = toMin($('#te-start')?.value || '');
+  const len = +($('#te-len')?.value || 30);
+  if (!date) { toast('Pick a day.'); return null; }
+  if (start + len > 24 * 60) { toast('That runs past midnight. Pick an earlier start.'); return null; }
+  return { date, start, end: start + len };
+}
+
 // ---------- chart tooltips (meter) ----------
 function showTip(el) {
   const tip = $('#tip') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'tip', className: 'tip', role: 'tooltip' }));
@@ -1528,7 +1568,10 @@ const actions = {
   'open-task'(el) {
     const t = taskById(el.dataset.id);
     if (!t) return;
-    ui.editing = taskDraft({ mode: 'task', id: t.id, name: t.name, deadline: t.deadline, totalMinutes: t.totalMinutes, minBlock: t.minBlock || 30, maxBlock: t.maxBlock || 120, priority: t.priority });
+    const left = Math.max(5, t.totalMinutes - taskDoneMinutes(t));
+    const lens = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240];
+    ui.editing = taskDraft({ mode: 'task', id: t.id, name: t.name, deadline: t.deadline, totalMinutes: t.totalMinutes, minBlock: t.minBlock || 30, maxBlock: t.maxBlock || 120, priority: t.priority,
+      when: el.dataset.when || 'auto', day: t.deadline >= today ? today : today, length: lens.find((m) => m >= left) || 240 });
     ui.confirmDelete = false;
     addSheet();
   },
@@ -1623,6 +1666,50 @@ const actions = {
     if (b.done) { b.doneOn = today; pop(el); toast(WARM[Math.floor(Math.random() * WARM.length)]); } else delete b.doneOn;
     reflowNow();
     if (!$('#sheet').hidden) closeSheet(); else render();
+  },
+  'ag-open'(el) {
+    const k = el.dataset.k;
+    if (k === 'job') openJob(el.dataset.id);
+    else blockSheet(el.dataset.id, k, el.dataset.date || today);
+  },
+  'block-move'(el) {
+    const { t, b } = findBlock(el.dataset.id);
+    if (!t) return;
+    const at = readTimeEdit();
+    if (!at) return;
+    Object.assign(b, at, { pinned: true });
+    delete b.kept;
+    const covered = (t.blocks || []).reduce((a, x) => a + x.end - x.start, 0);
+    if (covered > t.totalMinutes) t.totalMinutes = covered; // a longer block means the task takes longer
+    if (t.deadline < at.date && !b.done) t.deadline = at.date;
+    reflowNow();
+    closeSheet();
+    toast(`${b.done ? 'Changed' : 'Pinned'}: ${D.fmtDay(at.date, today)} ${hhmm(at.start)}–${hhmm(at.end)}.`);
+  },
+  'habit-move'(el) {
+    const [hid, from] = el.dataset.id.split('|');
+    const h = habitBy(hid);
+    const p = h?.placed?.[from];
+    const at = readTimeEdit();
+    if (!p || !at) return;
+    delete h.placed[from];
+    h.placed[at.date] = { ...p, start: at.start, end: at.end, pinned: true, auto: false, skipped: undefined, kept: undefined };
+    if (h.log?.[from] && from !== at.date) { delete h.log[from]; h.log[at.date] = true; }
+    reflowNow();
+    closeSheet();
+    toast(`${h.name}: ${D.fmtDay(at.date, today)} ${hhmm(at.start)}.`);
+  },
+  'ob-done'(el) {
+    // it got done, just not in a planned block: the rest counts as done today
+    const t = taskById(el.dataset.id);
+    if (!t) return;
+    t.blocks = (t.blocks || []).filter((b) => b.done);
+    const left = t.totalMinutes - taskDoneMinutes(t);
+    if (left > 0) t.blocks.push({ id: `${t.id}-done-${today}`, date: today, start: 12 * 60, end: 12 * 60 + left, done: true, doneOn: today, untimed: true });
+    pop(el);
+    reflowNow();
+    if (!$('#sheet').hidden) closeSheet(); else render();
+    toast(WARM[Math.floor(Math.random() * WARM.length)]);
   },
   'block-unpin'(el) { const { b } = findBlock(el.dataset.id); if (b) delete b.pinned; reflowNow(); closeSheet(); toast('It can move again.'); },
   'block-later'(el) {

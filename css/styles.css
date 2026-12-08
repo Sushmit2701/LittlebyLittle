@@ -987,3 +987,11 @@ div.field .seg { justify-self: start; }
   .rv .acts { gap: 6px; }
   .rv .btn-sm { min-height: 36px; padding: 0 10px; font-size: .86rem; }
 }
+/* tap anything on Today to open it */
+.ag-body, .rv-open { display: grid; min-width: 0; text-align: left; border: 0; background: none; padding: 2px 0; color: inherit; font: inherit; cursor: pointer; }
+.rv-open small { color: var(--muted); font-weight: 700; font-size: .84rem; }
+.rv-open b { overflow-wrap: anywhere; }
+.time-edit { display: grid; gap: 8px; padding: 12px; border-radius: 16px; background: var(--well); box-shadow: var(--inset-sm); }
+.te-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.te-row .input { min-height: 44px; padding: 8px 10px; }
+@media (max-width: 520px) { .te-row { grid-template-columns: 1fr 1fr; } }

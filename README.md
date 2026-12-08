@@ -32,7 +32,7 @@ Then open http://localhost:8080. Run the tests with `npm test` (Node 20 or newer
 
 **Four screens** (a sidebar on iPad, a tab bar on iPhone)
 
-- **Today**: **Needs a decision** at the top (only when something does): blocks from earlier that weren't ticked (**Did it**, **Reschedule** or **Drop**), tasks due today or tomorrow that don't fit (**Make it a job**, **Due tomorrow** or **Drop**), anything sitting on top of a shift, and habits with no room today. Then your **Jobs** checklist and the day's **Plan** (shift on one line, then blocks and habits; ▶ starts a focus timer). Check-ins, the meter and what's coming up sit alongside.
+- **Today**: **Needs a decision** at the top (only when something does): blocks from earlier that weren't ticked (**Did it**, **Reschedule** or **Drop**), tasks due today or tomorrow that don't fit (**Make it a job**, **Due tomorrow** or **Drop**), anything sitting on top of a shift, and habits with no room today. Then your **Jobs** checklist and the day's **Plan** (shift on one line, then blocks and habits; ▶ starts a focus timer). Check-ins, the meter and what's coming up sit alongside. **Tap anything** to open it: change its day, start and length (even if its time has passed), tick it, or edit the whole task. A task that doesn't fit also has **✓ Did it**, for when it got done anyway.
 - **Week**: the calendar. Your rota shifts are hatched grey; tasks are coloured blocks.
   - **Drag a block** to any day and time (snaps to 15 minutes). It's pinned there (📌), and everything else re-fits around it.
   - **Drag the bottom edge** to make it longer or shorter.
