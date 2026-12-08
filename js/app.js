@@ -2,7 +2,7 @@
 // Screens: Today (what's on, plus anything to review), Week (the calendar, drag to move), Tasks, Progress.
 import * as D from './dates.js';
 import { load, save, uid } from './store.js';
-import { parseOne } from './parser.js';
+import { parseOne, parseJob } from './parser.js';
 import { buildICS, deliverICS } from './ics.js';
 import * as Cloud from './cloud.js';
 import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, habitMark, gymStreak } from './life.js';
@@ -10,6 +10,7 @@ import { renderProgress } from './progress.js';
 import { meterCard } from './meter-view.js';
 import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hoursOf, hhmm, toMin, isPast,
+  jobsFor, clashesOn,
 } from './calendar.js';
 
 let state = load();
@@ -38,6 +39,7 @@ const persistSoon = () => { clearTimeout(soon); soon = setTimeout(persist, 400);
 function upgrade() {
   state.days ||= {};
   state.body ||= {};
+  state.jobs ||= [];
   state.habits.forEach((h) => { upgradeHabit(h, today); h.placed ||= {}; });
   state.tasks = state.tasks.map(upgradeTask);
   try { const tz = Intl.DateTimeFormat().resolvedOptions().timeZone; if (tz && state.settings.timeZone !== tz) state.settings.timeZone = tz; } catch { /* optional */ }
@@ -49,6 +51,7 @@ function upgrade() {
     state.settings.startersRemoved = true;
   }
   state.settings.calendars ||= [];
+  tidyOld();
   if (!state.settings.calendarV2) {
     for (let i = 1; i <= 7; i++) {
       const d = D.addDays(today, -i);
@@ -66,6 +69,36 @@ function upgrade() {
       }
     }
     state.settings.calendarV2 = true;
+  }
+}
+
+// Leftovers from the old planner: settings nothing reads, old day plans, and a task saved twice.
+function tidyOld() {
+  for (const k of ['dailyLimit', 'defaultChunk', 'preferredTime', 'slotTimes', 'offWeekdays', 'unavailableDates']) delete state.settings[k];
+  delete state.lockedDay;
+  for (const [d, v] of Object.entries(state.days)) {
+    if (!v || typeof v !== 'object') continue;
+    delete v.plan; delete v.todos; delete v.ink; delete v.notes;
+    if (!Object.keys(v).length) delete state.days[d];
+  }
+  // the same finished task twice (same name, due date and length, all of it done): keep one
+  const seen = new Set();
+  state.tasks = state.tasks.filter((t) => {
+    const finished = (t.blocks || []).length && t.blocks.every((b) => b.done) && taskLeft(t) === 0;
+    const key = `${t.name.trim().toLowerCase()}|${t.deadline}|${t.totalMinutes}`;
+    if (!finished) return true;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  // your course: whenever you choose, not set days (once; change it back in Progress if you like)
+  if (!state.settings.tidyV3) {
+    const c = state.habits.find((h) => h.id === 'meta-analysis-course');
+    if (c && c.days?.length) {
+      c.days = [];
+      c.placed = Object.fromEntries(Object.entries(c.placed || {}).filter(([d, p]) => p.pinned || p.kept || p.skipped || d < today));
+    }
+    state.settings.tidyV3 = true;
   }
 }
 
@@ -725,71 +758,137 @@ function checkins(d) {
 const tickBtn = (item, d) => {
   if (item.kind === 'task') return `<button class="tick" data-act="block-tick" data-id="${item.block.id}" aria-pressed="${!!item.block.done}" aria-label="Done: ${esc(item.label)}">${CHECK}</button>`;
   if (item.kind === 'habit') return `<button class="tick" data-act="habit-tick" data-id="${item.habit.id}" data-date="${d}" aria-pressed="${!!item.done}" aria-label="Done: ${esc(item.label)}">${CHECK}</button>`;
+  if (item.kind === 'job') return `<button class="tick" data-act="job-tick" data-id="${item.job.id}" aria-pressed="${!!item.done}" aria-label="Done: ${esc(item.label)}">${CHECK}</button>`;
   return '<span></span>';
 };
-const isDone = (it) => (it.kind === 'task' ? !!it.block.done : it.kind === 'habit' ? !!it.done : false);
+const isDone = (it) => (it.kind === 'task' ? !!it.block.done : it.kind === 'habit' || it.kind === 'job' ? !!it.done : false);
+
+// ---------- Jobs: quick things for a day, no set time needed ----------
+const WHERE = { work: 'Work', home: 'Home' };
+const JOB_LENS = [2, 5, 10, 15, 20, 30, 45, 60, 90, 120];
+const jobById = (id) => (state.jobs || []).find((j) => j.id === id);
+function jobMeta(j, d = today) {
+  return [
+    j.at != null ? `${hhmm(j.at)}${j.minutes ? ` · ${j.minutes} min` : ''}` : j.minutes ? `${j.minutes} min` : '',
+    j.where ? WHERE[j.where] : '',
+    !j.done && j.date < d ? `from ${D.fmtDay(j.date, today).toLowerCase()}` : '',
+  ].filter(Boolean).join(' · ');
+}
+function jobRow(j, d = today) {
+  return `<li class="jl ${j.done ? 'is-done' : ''} ${j.where ? `w-${j.where}` : ''}">
+    <button class="tick sm" data-act="job-tick" data-id="${j.id}" aria-pressed="${!!j.done}" aria-label="Done: ${esc(j.text)}">${CHECK}</button>
+    <button class="job-body" data-act="job-open" data-id="${j.id}"><b>${esc(j.text)}</b>${jobMeta(j, d) ? `<small>${esc(jobMeta(j, d))}</small>` : ''}</button>
+  </li>`;
+}
+function jobsCard(d = today) {
+  const list = jobsFor(state, d, today);
+  const open = list.filter((j) => !j.done).length;
+  return `<section class="card jobs-card">
+    <div class="card-head"><p class="eyebrow">Jobs${d === today ? ' today' : ''}</p><span class="small muted">${list.length ? (open ? `${open} to do` : 'all done ✓') : ''}</span></div>
+    <form class="job-add" id="job-quick" data-date="${d}" autocomplete="off">
+      <input class="input" name="text" placeholder="Add a job… “Call ward 4 at 2pm”" aria-label="Add a job">
+      <button class="btn btn-primary" type="submit" aria-label="Add job">＋</button>
+    </form>
+    ${list.length ? `<ul class="jobs">${list.map((j) => jobRow(j, d)).join('')}</ul>`
+      : '<p class="small muted">Quick things for today, at work or at home. No time slot needed: tick them off whenever.</p>'}
+  </section>`;
+}
 
 // ---------- Today ----------
+function needsYou(now) {
+  const review = reviewItems(state, today, now);
+  const tomorrow = D.addDays(today, 1);
+  const tight = state.tasks.filter((t) => !t.archived && t.unplaced > 0 && t.deadline <= tomorrow);
+  const clashes = clashesOn(state, today, calEvents()).filter((c) => c.item.end > now);
+  const missing = state.habits.filter((h) => h.missing?.includes(today) && !h.log?.[today]);
+  const n = review.length + tight.length + clashes.length + missing.length;
+  if (!n) return '';
+  const rv = review.map((r) => {
+    const d = r.kind === 'task' ? r.block.date : r.date;
+    const label = r.kind === 'task' ? r.task.name : r.habit.name;
+    const id = r.kind === 'task' ? r.block.id : `${r.habit.id}|${r.date}`;
+    const s = r.kind === 'task' ? r.block : r.slot;
+    return `<div class="rv" style="${tint(r.kind === 'task' ? r.task.id : r.habit.id)}">
+      <div><b>${esc(label)}</b><small>Wasn’t ticked · ${D.fmtDay(d, today)} ${hhmm(s.start)} · ${s.end - s.start} min${r.kind === 'task' ? ` · due ${D.fmtDay(r.task.deadline, today).toLowerCase()}` : ''}</small></div>
+      <div class="acts">
+        <button class="btn btn-sm" data-act="rv-done" data-k="${r.kind}" data-id="${esc(id)}">✓ Did it</button>
+        ${r.kind === 'task' ? `<button class="btn btn-sm" data-act="rv-later" data-id="${esc(id)}">Reschedule</button>` : ''}
+        <button class="btn btn-sm btn-quiet" data-act="rv-drop" data-k="${r.kind}" data-id="${esc(id)}">${r.kind === 'task' ? 'Drop' : 'Skip'}</button>
+      </div></div>`;
+  });
+  const tt = tight.map((t) => `<div class="rv tight" style="${tint(t.id)}">
+      <div><b>${esc(t.name)}</b><small><span class="warn">${D.fmtMinutes(t.unplaced)} doesn’t fit</span> · due ${D.fmtDay(t.deadline, today).toLowerCase()}</small></div>
+      <div class="acts">
+        <button class="btn btn-sm" data-act="ob-job" data-id="${t.id}" title="No slot needed: do it whenever, at work or at home">Make it a job</button>
+        <button class="btn btn-sm" data-act="ob-later" data-id="${t.id}">Due ${D.fmtDay(D.addDays(t.deadline < today ? today : t.deadline, 1), today).toLowerCase()}</button>
+        <button class="btn btn-sm btn-quiet" data-act="ob-drop" data-id="${t.id}">Drop</button>
+      </div></div>`);
+  const cl = clashes.map(({ item, with: w }) => `<div class="rv" style="${item.kind === 'task' ? tint(item.task.id) : item.kind === 'habit' ? tint(item.habit.id) : '--c:var(--muted)'}">
+      <div><b>${esc(item.label)}</b><small><span class="warn">⚠ overlaps ${esc(w.label)}</span> · ${hhmm(item.start)}–${hhmm(item.end)}</small></div>
+      <div class="acts"><button class="btn btn-sm" data-act="clash-move" data-k="${item.kind}" data-id="${esc(item.kind === 'task' ? item.block.id : item.kind === 'habit' ? `${item.habit.id}|${today}` : item.job.id)}">Find another time</button></div></div>`);
+  const ms = missing.map((h) => `<div class="rv" style="${tint(h.id)}">
+      <div><b>${esc(h.name)}</b><small>No free ${h.minutes} min today</small></div>
+      <div class="acts"><button class="btn btn-sm" data-act="habit-place" data-id="${h.id}" data-date="${today}">Pick a time</button><button class="btn btn-sm btn-quiet" data-act="habit-skip" data-id="${h.id}" data-date="${today}">Skip today</button></div></div>`);
+  return `<section class="card review-card">
+      <div><p class="eyebrow">Needs a decision</p><h2>${n === 1 ? '1 thing' : `${n} things`}</h2></div>
+      ${[...tt, ...rv, ...cl, ...ms].join('')}
+      ${tight.length ? '<p class="small muted">“Make it a job” moves it to your Jobs list: no slot, just tick it off when it’s done, even at work.</p>' : ''}
+    </section>`;
+}
+
 function renderToday() {
   const now = nowMin();
-  const items = itemsOn(state, today, calEvents()).filter((i) => i.kind !== 'allday');
-  const allday = itemsOn(state, today, calEvents()).filter((i) => i.kind === 'allday');
-  const review = reviewItems(state, today, now);
-  const nextIdx = items.findIndex((i) => (i.kind === 'task' || i.kind === 'habit') && !isDone(i) && i.end > now);
+  const all = itemsOn(state, today, calEvents());
+  const items = all.filter((i) => i.kind !== 'allday');
+  const allday = all.filter((i) => i.kind === 'allday');
+  const nextIdx = items.findIndex((i) => ['task', 'habit', 'job'].includes(i.kind) && !isDone(i) && i.end > now);
   const shifts = items.filter((i) => i.kind === 'event');
-  const todo = items.filter((i) => i.kind === 'task' || i.kind === 'habit');
+  const plan = items.filter((i) => i.kind === 'task' || i.kind === 'habit');
+  const openPlan = plan.filter((i) => !isDone(i)).length;
+  const openJobs = jobsFor(state, today, today).filter((j) => !j.done).length;
   const sub = [
     shifts.length ? `${shifts.map((s) => s.label).join(', ')} till ${hhmm(Math.max(...shifts.map((s) => s.end)))}` : '',
-    todo.length ? `${todo.filter((i) => !isDone(i)).length ? `${todo.filter((i) => !isDone(i)).length} ${todo.filter((i) => !isDone(i)).length === 1 ? 'thing' : 'things'} to do` : 'all done'}` : 'nothing planned',
+    allday.map((a) => a.label).join(', '),
+    openJobs ? `${openJobs} ${openJobs === 1 ? 'job' : 'jobs'}` : '',
+    openPlan ? `${openPlan} planned` : plan.length ? 'plan done ✓' : '',
   ].filter(Boolean).join(' · ');
-
-  const reviewCard = review.length ? `<section class="card review-card">
-      <div><p class="eyebrow">From earlier</p><h2>${review.length === 1 ? '1 thing wasn’t ticked' : `${review.length} things weren’t ticked`}</h2></div>
-      ${review.map((r) => {
-        const d = r.kind === 'task' ? r.block.date : r.date;
-        const label = r.kind === 'task' ? r.task.name : r.habit.name;
-        const id = r.kind === 'task' ? r.block.id : `${r.habit.id}|${r.date}`;
-        const s = r.kind === 'task' ? r.block : r.slot;
-        return `<div class="rv" style="${tint(r.kind === 'task' ? r.task.id : r.habit.id)}">
-          <div><b>${esc(label)}</b><small>${D.fmtDay(d, today)} ${hhmm(s.start)} · ${s.end - s.start} min${r.kind === 'task' ? ` · due ${D.fmtDay(r.task.deadline, today)}` : ''}</small></div>
-          <div class="acts">
-            <button class="btn btn-sm" data-act="rv-done" data-k="${r.kind}" data-id="${esc(id)}">✓ Did it</button>
-            ${r.kind === 'task' ? `<button class="btn btn-sm" data-act="rv-later" data-id="${esc(id)}">Reschedule</button>` : ''}
-            <button class="btn btn-sm btn-quiet" data-act="rv-drop" data-k="${r.kind}" data-id="${esc(id)}">${r.kind === 'task' ? 'Drop' : 'Skip'}</button>
-          </div></div>`;
-      }).join('')}
-      <p class="small muted">Reschedule puts it in your next free time. Nothing moves until you choose.</p>
-    </section>` : '';
 
   const agenda = items.length ? `<ul class="agenda">${items.map((it, i) => {
     const done = isDone(it);
     const fixed = it.kind === 'event' || it.kind === 'busy' || it.kind === 'rest';
+    if (fixed) return `<li class="ag-shift"><span>${hhmm(it.start)}–${hhmm(it.end)}</span><b>${esc(it.label)}</b><small>${it.kind === 'rest' ? 'kept free after nights' : it.kind === 'busy' ? 'busy' : 'rota'}</small></li>`;
     const meta = it.kind === 'task' ? `${partOf(it.task, it.block)} · due ${D.fmtDay(it.task.deadline, today).toLowerCase()}${it.block.pinned ? ` · ${PIN}` : ''}${!done && it.end <= now ? ' · time passed' : ''}`
-      : it.kind === 'habit' ? (isAnytime(it.habit) ? 'anytime habit' : 'habit')
-        : it.kind === 'rest' ? 'kept free after nights' : it.kind === 'busy' ? 'busy' : 'from your calendar';
-    return `<li class="ag ${fixed ? 'fixed' : it.kind} ${done ? 'is-done' : ''} ${i === nextIdx ? 'is-next' : ''}" style="${it.kind === 'task' ? tint(it.task.id) : it.kind === 'habit' ? tint(it.habit.id) : ''}">
+      : it.kind === 'job' ? `job${it.job.where ? ` · ${WHERE[it.job.where].toLowerCase()}` : ''}` : isAnytime(it.habit) ? 'anytime habit' : 'habit';
+    const st = it.kind === 'task' ? tint(it.task.id) : it.kind === 'habit' ? tint(it.habit.id) : '--c:var(--muted)';
+    return `<li class="ag ${it.kind} ${done ? 'is-done' : ''} ${i === nextIdx ? 'is-next' : ''}" style="${st}">
       <span class="t">${hhmm(it.start)}<small>${hhmm(it.end)}</small></span>
-      ${fixed ? '<span></span>' : tickBtn(it, today)}
+      ${tickBtn(it, today)}
       <span class="ag-body"><b>${esc(it.label)}</b><span class="meta">${meta}${i === nextIdx ? ' · next up' : ''}</span></span>
-      ${!fixed && !done ? `<button class="play" data-act="start-timer" data-k="${it.kind}" data-id="${it.kind === 'task' ? it.block.id : it.habit.id}" aria-label="Start a timer for ${esc(it.label)}">▶</button>` : '<span></span>'}
+      ${it.kind !== 'job' && !done ? `<button class="play" data-act="start-timer" data-k="${it.kind}" data-id="${it.kind === 'task' ? it.block.id : it.habit.id}" aria-label="Start a timer for ${esc(it.label)}">▶</button>` : '<span></span>'}
     </li>`;
-  }).join('')}</ul><p class="small muted">Times are suggestions. Start anything with ▶ whenever you like.</p>`
-    : `<div class="empty"><p>Nothing planned today.</p><button class="btn btn-primary" data-act="add-task">＋ Add a task</button></div>`;
+  }).join('')}</ul>` : '';
+  const planCard = `<section class="card plan-card"><div class="card-head"><p class="eyebrow">Plan</p><button class="btn-text small" data-act="add-task" data-mode="task">＋ Task</button></div>
+    ${agenda || '<p class="small muted">Nothing planned. Your jobs are on the list.</p>'}
+    ${plan.length ? '<p class="small muted">Times are suggestions. Start anything with ▶ whenever you like.</p>' : ''}</section>`;
 
-  const open = state.tasks.filter((t) => taskLeft(t) + visibleBlocks(t).filter((b) => !b.done).reduce((a, b) => a + b.end - b.start, 0) > 0 && !t.archived)
-    .sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 5);
-  const deadlines = open.length ? `<section class="card"><p class="eyebrow">Deadlines coming up</p>${open.map(taskRow).join('')}<a class="btn-text" href="#tasks">All tasks →</a></section>` : '';
+  const soon = state.tasks.filter((t) => !t.archived && t.deadline > today && (taskLeft(t) > 0 || visibleBlocks(t).some((b) => !b.done)))
+    .sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 4);
+  const soonCard = soon.length ? `<section class="card"><div class="card-head"><p class="eyebrow">Coming up</p><a class="btn-text small" href="#tasks">All →</a></div>${soon.map(taskRow).join('')}</section>` : '';
   const target = state.settings.gymTarget || 3;
   const g = gymStreak(state, today, target);
 
-  return `<header class="page-head"><div><p class="eyebrow">${D.fmtLong(today)}</p><h1>Today</h1><p class="lede">${esc(sub)}${allday.length ? ` · ${esc(allday.map((a) => a.label).join(', '))}` : ''}</p></div>
-      <button class="btn btn-primary" data-act="add-task">＋ Add task</button></header>
+  return `<header class="page-head"><div><p class="eyebrow">${D.fmtLong(today)}</p><h1>Today</h1>${sub ? `<p class="lede">${esc(sub)}</p>` : ''}</div>
+      <button class="btn btn-primary" data-act="add-task">＋ Add</button></header>
     <div class="today-grid">
-      <div class="col-main">${reviewCard}<section class="card"><p class="eyebrow">Today</p>${agenda}</section></div>
+      <div class="col-main">
+        <div class="o-need">${needsYou(now)}</div>
+        <div class="o-plan">${planCard}</div>
+      </div>
       <div class="col-side">
-        ${meterCard({ state, today, nowMin: now })}
-        <section class="card"><p class="eyebrow">Check-in</p>${checkins(today)}<p class="small muted">Gym ${g.thisWeek} of ${target} this week${g.weeks ? ` · ${g.weeks}-week streak` : ''}</p></section>
-        ${deadlines}
+        <div class="o-jobs">${jobsCard(today)}</div>
+        <div class="o-check"><section class="card"><p class="eyebrow">Check-in</p>${checkins(today)}<p class="small muted">Gym ${g.thisWeek} of ${target} this week${g.weeks ? ` · ${g.weeks}-week streak` : ''}</p></section></div>
+        <div class="o-meter">${meterCard({ state, today, nowMin: now })}</div>
+        <div class="o-soon">${soonCard}</div>
       </div>
     </div>`;
 }
@@ -809,10 +908,35 @@ function taskRow(t) {
 const H0 = 6 * 60; // the calendar shows 06:00 to midnight
 const H1 = 24 * 60;
 const ppm = () => (window.matchMedia('(min-width: 900px)').matches ? 0.95 : 0.8); // pixels per minute
+const phone = () => window.matchMedia('(max-width: 600px)').matches;
 
 function weekDays() {
   const start = ui.weekStart || D.weekStart(today);
   return Array.from({ length: 7 }, (_, i) => D.addDays(start, i));
+}
+
+/** Side-by-side lanes for blocks that overlap each other; fixed time (shifts) sits behind. */
+function lanes(items) {
+  const moving = items.filter((i) => !['event', 'busy', 'rest'].includes(i.kind));
+  const fixed = items.filter((i) => ['event', 'busy', 'rest'].includes(i.kind));
+  const groups = [];
+  for (const it of moving.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const g = groups.find((x) => it.start < x.end);
+    if (g) { g.items.push(it); g.end = Math.max(g.end, it.end); } else groups.push({ items: [it], end: it.end });
+  }
+  for (const g of groups) {
+    const ends = [];
+    for (const it of g.items) {
+      let lane = ends.findIndex((e) => e <= it.start);
+      if (lane < 0) { lane = ends.length; ends.push(0); }
+      ends[lane] = it.end;
+      it.lane = lane;
+    }
+    for (const it of g.items) it.lanes = ends.length;
+  }
+  // a block on top of a shift is drawn inset, so the shift still shows beside it
+  for (const it of moving) it.onFixed = fixed.some((f) => it.start < f.end && it.end > f.start);
+  return items;
 }
 
 function renderWeek() {
@@ -823,53 +947,71 @@ function renderWeek() {
   const first = D.fromStr(days[0]);
   const last = D.fromStr(days[6]);
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const range = `${first.getDate()} ${months[first.getMonth()]} – ${last.getDate()} ${months[last.getMonth()]}`;
+  const range = `${first.getDate()}${first.getMonth() !== last.getMonth() ? ` ${months[first.getMonth()]}` : ''} – ${last.getDate()} ${months[last.getMonth()]}`;
   const dues = {};
   for (const t of state.tasks) if (taskLeft(t) || visibleBlocks(t).some((b) => !b.done)) (dues[t.deadline] ||= []).push(t);
+  const small = phone();
   const heads = days.map((d) => {
-    const v = state.days[d] || {};
     const allday = calEvents().filter((e) => e.date === d && e.allDay);
+    const due = dues[d] || [];
+    const missing = state.habits.filter((h) => h.missing?.includes(d) && !h.log?.[d]);
+    const jobsN = (state.jobs || []).filter((j) => j.date === d && j.at == null && !j.done).length;
+    const show = small ? [] : due.slice(0, due.length > 3 ? 2 : 3);
     return `<div class="wh ${d === today ? 'is-today' : ''}">
       <span class="wd">${SHORT_DAY[D.weekday(d)]}</span><span class="wn">${D.fromStr(d).getDate()}</span>
-      <span class="wdots"><i class="${v.gym ? 'g' : ''}" title="Gym"></i><i class="${v.cal === 'in' ? 'c' : v.cal === 'over' ? 'o' : ''}" title="Calories"></i></span>
-      ${(dues[d] || []).map((t) => `<span class="due" style="${tint(t.id)}">⚑ ${esc(t.name.length > 16 ? `${t.name.slice(0, 15)}…` : t.name)}</span>`).join('')}
+      ${show.map((t) => `<span class="due" style="${tint(t.id)}" title="Due: ${esc(t.name)}">⚑ ${esc(t.name)}</span>`).join('')}
+      ${due.length > show.length ? `<span class="due more" title="${esc(due.map((t) => t.name).join(', '))}">⚑ ${show.length ? '+' : ''}${due.length - show.length}${show.length ? '' : ' due'}</span>` : ''}
+      ${jobsN ? `<span class="allday">${jobsN} ${jobsN === 1 ? 'job' : 'jobs'}</span>` : ''}
       ${allday.map((a) => `<span class="allday">${esc(a.title)}</span>`).join('')}
+      ${missing.map((h) => `<button class="ghost" style="${tint(h.id)}" data-act="habit-place" data-id="${h.id}" data-date="${d}" title="No free ${h.minutes} min: tap to pick a time">${esc(h.name)}: no room</button>`).join('')}
     </div>`;
   }).join('');
   const hours = [];
   for (let h = H0 + 60; h < H1; h += 60) hours.push(`<span class="wh-hour" style="top:${y(h)}px">${hhmm(h)}</span>`);
   const lines = hours.map((_, i) => `<div class="wline" style="top:${y(H0 + 60 * (i + 1))}px"></div>`).join('');
+  let firstUp = Infinity;
+  let firstDay = null;
   const cols = days.map((d) => {
-    const items = itemsOn(state, d, calEvents()).filter((i) => i.kind !== 'allday');
-    const win = hoursOf(state.settings);
+    const items = lanes(itemsOn(state, d, calEvents()).filter((i) => i.kind !== 'allday'));
+    const clashes = new Set(clashesOn(state, d, calEvents()).map((c) => c.item.block || c.item.slot || c.item.job));
     const blocks = items.map((it) => {
       const top = y(Math.max(H0, it.start));
-      const h = Math.max(18, y(Math.min(H1, it.end)) - top);
+      const h = Math.max(16, y(Math.min(H1, it.end)) - top);
       const fixed = it.kind === 'event' || it.kind === 'busy' || it.kind === 'rest';
       const done = isDone(it);
       const missed = !fixed && !done && (d < today || (d === today && it.end <= now));
-      const st = it.kind === 'task' ? tint(it.task.id) : it.kind === 'habit' ? tint(it.habit.id) : '';
-      const id = it.kind === 'task' ? it.block.id : it.kind === 'habit' ? `${it.habit.id}|${d}` : it.kind === 'busy' ? `busy|${d}|${it.id}` : '';
-      const sub = it.kind === 'task' ? `${hhmm(it.start)}–${hhmm(it.end)} · ${partOf(it.task, it.block)}` : `${hhmm(it.start)}–${hhmm(it.end)}`;
-      return `<div class="wb ${fixed ? `fixed ${it.kind}` : it.kind} ${done ? 'is-done' : ''} ${missed ? 'is-missed' : ''}" style="top:${top}px;height:${h}px;${st}"
+      // the first thing still to come (chronologically) is where the week opens
+      if (!fixed && !done && !missed && d >= today && (firstDay === null || firstDay === d)) { firstDay = d; firstUp = Math.min(firstUp, it.start); }
+      const clash = !missed && clashes.has(it.block || it.slot || it.job);
+      const st = it.kind === 'task' ? tint(it.task.id) : it.kind === 'habit' ? tint(it.habit.id) : it.kind === 'job' ? '--c:var(--muted)' : '';
+      const id = it.kind === 'task' ? it.block.id : it.kind === 'habit' ? `${it.habit.id}|${d}` : it.kind === 'job' ? it.job.id : it.kind === 'busy' ? `busy|${d}|${it.id}` : '';
+      const time = `${hhmm(it.start)}–${hhmm(it.end)}`;
+      const sub = it.kind === 'task' ? `${time} · ${partOf(it.task, it.block)}` : time;
+      // position: lanes split the width; a block over a shift is inset from the left
+      const inset = !fixed && it.onFixed ? (small ? 12 : 24) : 0;
+      const w = (100 - inset) / (it.lanes || 1);
+      const pos = fixed ? '' : `left:calc(${inset + w * (it.lane || 0)}% + 2px);right:auto;width:calc(${w}% - 4px);`;
+      const tiny = h < 30;
+      return `<div class="wb ${fixed ? `fixed ${it.kind}` : it.kind} ${done ? 'is-done' : ''} ${missed ? 'is-missed' : ''} ${clash ? 'clash' : ''} ${tiny ? 'tiny' : ''}" style="top:${top}px;height:${h}px;${pos}${st}"
         ${fixed && it.kind !== 'busy' ? '' : `data-block="${esc(id)}" data-kind="${it.kind}" data-date="${d}" tabindex="0" role="button"`}
-        aria-label="${esc(it.label)}, ${sub}">
-        <b>${done ? '✓ ' : ''}${esc(it.label)}</b><small>${missed ? 'Did you do it?' : sub}</small>${it.block?.pinned || it.slot?.pinned ? `<span class="pin">${PIN}</span>` : ''}
-        ${it.kind === 'task' && !done ? '<span class="wb-resize" data-resize="1"></span>' : ''}
+        title="${esc(it.label)} · ${time}${clash ? ' · overlaps a shift' : ''}" aria-label="${esc(it.label)}, ${sub}">
+        <b>${clash ? '⚠ ' : done ? '✓ ' : ''}${esc(it.label)}${tiny ? ` <small>${missed ? 'did you?' : hhmm(it.start)}</small>` : ''}</b>${tiny ? '' : `<small>${missed ? 'Did you do it?' : sub}</small>`}${!tiny && (it.block?.pinned || it.slot?.pinned) ? `<span class="pin">${PIN}</span>` : ''}
+        ${it.kind === 'task' && !done && !tiny ? '<span class="wb-resize" data-resize="1"></span>' : ''}
       </div>`;
     }).join('');
-    void win;
     return `<div class="wcol ${d === today ? 'is-today' : ''}" data-date="${d}">${blocks}${d === today && now > H0 ? `<div class="wnow" style="top:${y(now)}px"></div>` : ''}</div>`;
   }).join('');
-  return `<header class="page-head"><div><h1>${days.includes(today) ? 'This week' : 'Week'}</h1><p class="lede">${range} · drag a block to move it · tap empty space to add a busy time</p></div>
+  // open the week at what's next today, or else the first thing still to come
+  ui.weekFirst = firstUp === Infinity ? 8 * 60 : firstUp;
+  return `<header class="page-head week-head"><div><h1>${days.includes(today) ? 'This week' : 'Week'}</h1><p class="lede">${range}</p></div>
       <div class="row">
         <button class="icon-btn" data-act="week-nav" data-v="-1" aria-label="Previous week">‹</button>
         <button class="btn btn-sm" data-act="week-nav" data-v="0">Today</button>
         <button class="icon-btn" data-act="week-nav" data-v="1" aria-label="Next week">›</button>
-        <button class="btn btn-sm" data-act="calendars">🗓 Calendars</button>
+        <button class="icon-btn" data-act="calendars" aria-label="Calendars and hours" title="Calendars and hours">🗓</button>
         <button class="btn btn-primary btn-sm" data-act="add-task">＋ Add</button>
       </div></header>
-    ${!(state.settings.calendars || []).length ? '<div class="note"><p>Add your Patchwork rota link (🗓 Calendars) and your shifts block out your week automatically.</p></div>' : ''}
+    ${!(state.settings.calendars || []).length ? '<div class="note"><p>Add your Patchwork rota link (🗓) and your shifts block out your week automatically.</p></div>' : ''}
     <section class="wk card">
       <div class="wk-scroll" id="week-scroll">
         <div class="week-inner">
@@ -877,23 +1019,38 @@ function renderWeek() {
           <div class="wgrid" style="height:${y(H1)}px"><div class="whours">${hours.join('')}</div>${lines}${cols}</div>
         </div>
       </div>
-    </section>`;
+    </section>
+    <p class="small muted hint">Drag a block to move it (it’s pinned there) · tap empty space to add a busy time · ⚠ means it sits on a shift</p>`;
 }
 
 // ---------- Tasks ----------
 function renderTasks() {
   const open = state.tasks.filter((t) => !t.archived && (taskLeft(t) > 0 || visibleBlocks(t).some((b) => !b.done))).sort((a, b) => a.deadline.localeCompare(b.deadline));
   const finished = state.tasks.filter((t) => !open.includes(t));
-  return `<header class="page-head"><div><h1>Tasks</h1><p class="lede">Each task is split into blocks and placed before its deadline.</p></div>
-      <button class="btn btn-primary" data-act="add-task">＋ Add task</button></header>
-    <section class="card">${open.length ? open.map(taskRow).join('') : '<div class="empty"><p>No tasks waiting. Nice and clear.</p></div>'}</section>
-    ${finished.length ? `<details class="card finished"><summary>Finished (${finished.length})</summary>${finished.map(taskRow).join('')}</details>` : ''}
+  const jobs = (state.jobs || []).filter((j) => !j.done && j.date > today).sort((a, b) => a.date.localeCompare(b.date) || (a.at ?? 9999) - (b.at ?? 9999));
+  const byDay = {};
+  for (const j of jobs) (byDay[j.date] ||= []).push(j);
+  const doneJobs = (state.jobs || []).filter((j) => j.done).sort((a, b) => (b.doneOn || b.date).localeCompare(a.doneOn || a.date)).slice(0, 30);
+  return `<header class="page-head"><div><h1>Tasks and jobs</h1><p class="lede">Jobs are quick things for a day. Tasks are bigger: split into blocks and placed before the deadline.</p></div>
+      <button class="btn btn-primary" data-act="add-task">＋ Add</button></header>
+    <div class="today-grid">
+      <div class="col-main">
+        <section class="card"><div class="card-head"><p class="eyebrow">Tasks</p><button class="btn-text small" data-act="add-task" data-mode="task">＋ Task</button></div>${open.length ? open.map(taskRow).join('') : '<p class="small muted">No tasks waiting. Nice and clear.</p>'}</section>
+        ${finished.length ? `<details class="card finished"><summary>Finished tasks (${finished.length})</summary>${finished.map(taskRow).join('')}</details>` : ''}
+      </div>
+      <div class="col-side">
+        ${jobsCard(today)}
+        ${Object.keys(byDay).length ? `<section class="card"><p class="eyebrow">Jobs coming up</p>${Object.entries(byDay).map(([d, list]) => `<p class="job-day">${D.fmtDay(d, today)}</p><ul class="jobs">${list.map((j) => jobRow(j, d)).join('')}</ul>`).join('')}</section>` : ''}
+        ${doneJobs.length ? `<details class="card finished"><summary>Done jobs (${doneJobs.length})</summary><ul class="jobs">${doneJobs.map((j) => jobRow(j)).join('')}</ul></details>` : ''}
+      </div>
+    </div>
     <p class="small muted">Habits (gym, your course) are in Progress.</p>`;
 }
 
-// ---------- Add a task ----------
+// ---------- Add: a job or a task ----------
 function taskDraft(over = {}) {
-  return { id: uid(), name: '', deadline: D.addDays(today, 7), totalMinutes: 120, minBlock: 30, maxBlock: 120, priority: 'normal', ...over };
+  return { mode: 'job', id: uid(), name: '', deadline: D.addDays(today, 7), totalMinutes: 120, minBlock: 30, maxBlock: 120, priority: 'normal',
+    when: 'auto', day: today, at: '', length: 30, jobDate: today, jobAt: '', jobMinutes: 15, where: '', ...over };
 }
 
 /** Where a task would go, worked out on a copy (nothing is saved). */
@@ -906,42 +1063,102 @@ function previewBlocks(draft) {
   return copy.tasks.find((x) => x.id === draft.id);
 }
 
+const dayChips = (act, value) => {
+  const t1 = D.addDays(today, 1);
+  return `<div class="row day-pick">${seg(act, value === today ? 'today' : value === t1 ? 'tomorrow' : 'other', [['today', 'Today'], ['tomorrow', 'Tomorrow'], ['other', 'Another day']])}
+    ${value !== today && value !== t1 ? `<input class="input" type="date" name="${act === 'j-day' ? 'jobDate' : 'day'}" value="${value}" aria-label="Day">` : ''}</div>`;
+};
+
 function addSheet() {
   const e = ui.editing;
-  const isNew = !taskById(e.id);
-  const p = e.name.trim() && e.deadline && e.totalMinutes ? previewBlocks(e) : null;
-  const t = taskById(e.id);
-  const blocks = p ? visibleBlocks(p).filter((b) => !b.done) : [];
-  openSheet(`${sheetHead(isNew ? 'Add a task' : 'Edit task')}
-    <form id="task-form" class="stack">
-      <label class="field">What
-        <span class="with-mic"><input class="input" id="t-name" name="name" value="${esc(e.name)}" placeholder="e.g. Prepare MDT presentation" autocomplete="off">
-        ${SR ? `<button type="button" class="mic-sm" data-act="t-mic" aria-pressed="${ui.listening}" aria-label="Dictate">${MIC}</button>` : ''}</span>
-        <span class="small muted" style="font-weight:600">Tip: say it all, e.g. “ST3 application by Wednesday, about 3 hours”.</span></label>
-      <div class="three">
-        <label class="field">Due<input class="input" id="t-deadline" name="deadline" type="date" value="${e.deadline}"></label>
-        <label class="field">Total time<select class="input" id="t-total" name="totalMinutes">${minuteOptions(TOTALS, e.totalMinutes)}</select></label>
-        <div class="field">Priority${seg('t-set', e.priority, [['normal', 'Normal'], ['high', 'High']], 'data-k="priority"')}</div>
-      </div>
+  const isJob = e.mode === 'job';
+  const existingJob = isJob && jobById(e.id);
+  const existingTask = !isJob && taskById(e.id);
+  const isNew = !existingJob && !existingTask;
+  const title = isNew ? 'Add' : isJob ? 'Edit job' : 'Edit task';
+  const mic = SR ? `<button type="button" class="mic-sm" data-act="t-mic" aria-pressed="${ui.listening}" aria-label="Dictate">${MIC}</button>` : '';
+  const kind = isNew ? `<div class="kind-pick">${seg('t-mode', e.mode, [['job', 'Job'], ['task', 'Task']])}
+      <p class="small muted">${isJob ? 'A quick thing for a day, at work or at home. No time slot needed.' : 'Something bigger with a deadline. It’s split into blocks and placed around your shifts.'}</p></div>` : '';
+  let body;
+  if (isJob) {
+    body = `<label class="field">What
+        <span class="with-mic"><input class="input" id="t-name" name="name" value="${esc(e.name)}" placeholder="e.g. Submit ISCP for Miss P" autocomplete="off">${mic}</span></label>
+      <div class="field">Day${dayChips('j-day', e.jobDate)}</div>
       <div class="two">
-        <label class="field">Shortest block<select class="input" id="t-min" name="minBlock">${minuteOptions([15, 30, 45, 60], e.minBlock)}</select></label>
-        <label class="field">Longest block<select class="input" id="t-max" name="maxBlock">${minuteOptions([30, 45, 60, 90, 120, 180], e.maxBlock)}</select></label>
+        <div class="field">Where${seg('t-set', e.where || '', [['', 'Anywhere'], ['work', 'Work'], ['home', 'Home']], 'data-k="where"')}</div>
+        <div class="field">Time${seg('t-set', e.jobAt ? 'set' : 'any', [['any', 'Whenever'], ['set', 'At a time']], 'data-k="jobTime"')}</div>
       </div>
-      ${p ? `<div class="preview"><p class="eyebrow">${isNew ? 'It will go here' : 'Planned'} (drag any of them later)</p>
-        ${blocks.map((b) => `<span class="pv" style="${tint(e.id)}"><i></i>${D.fmtDay(b.date, today)} · ${hhmm(b.start)}–${hhmm(b.end)}${b.pinned ? ` ${PIN}` : ''}</span>`).join('') || '<span class="small muted">Nothing left to place.</span>'}
-        ${p.unplaced ? `<div class="note note-warm"><p>${D.fmtMinutes(p.unplaced)} doesn’t fit before ${D.fmtDay(e.deadline, today)}. Try a later date, or let blocks be longer.</p></div>` : ''}</div>` : ''}
-      <div class="row" style="justify-content:space-between">
-        ${isNew ? '<span></span>' : ui.confirmDelete ? `<span class="row"><span class="small">Delete “${esc(t.name)}”?</span><button type="button" class="btn btn-sm" data-act="task-delete">Delete</button><button type="button" class="btn-text" data-act="task-keep">Keep</button></span>` : '<button type="button" class="btn-text" data-act="task-ask-delete">Delete task</button>'}
-        <span class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit">${isNew ? 'Add to my week' : 'Save'}</button></span>
+      ${e.jobAt ? `<div class="two">
+        <label class="field">At<input class="input" type="time" name="jobAt" id="j-at" value="${e.jobAt}"></label>
+        <label class="field">Takes<select class="input" name="jobMinutes" id="j-min">${JOB_LENS.map((m) => `<option value="${m}" ${+e.jobMinutes === m ? 'selected' : ''}>${D.fmtMinutes(m)}</option>`).join('')}</select></label></div>
+        <p class="small muted">It shows on the calendar at that time, and tasks are placed around it.</p>` : ''}`;
+  } else {
+    const fixed = e.when === 'fixed';
+    const p = !fixed && e.name.trim() && e.deadline && e.totalMinutes ? previewBlocks(e) : null;
+    const blocks = p ? visibleBlocks(p).filter((b) => !b.done) : [];
+    body = `<label class="field">What
+        <span class="with-mic"><input class="input" id="t-name" name="name" value="${esc(e.name)}" placeholder="e.g. Prepare MDT presentation" autocomplete="off">${mic}</span>
+        <span class="small muted" style="font-weight:600">Tip: say it all, e.g. “ST3 application by Wednesday, about 3 hours”.</span></label>
+      ${isNew ? `<div class="field">When${seg('t-set', e.when, [['auto', 'Find time for me'], ['fixed', 'I’ll pick the time']], 'data-k="when"')}</div>` : ''}
+      ${fixed ? `<div class="field">Day${dayChips('t-day', e.day)}</div>
+        <div class="two">
+          <label class="field">Start<input class="input" type="time" name="at" id="t-at" value="${e.at || hhmm(Math.min(22 * 60, Math.ceil((nowMin() + 15) / 15) * 15))}"></label>
+          <label class="field">Takes<select class="input" name="length" id="t-len">${minuteOptions([5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240], +e.length)}</select></label>
+        </div>
+        <div class="field">Priority${seg('t-set', e.priority, [['normal', 'Normal'], ['high', 'High']], 'data-k="priority"')}</div>
+        <p class="small muted">It’s pinned there. Nothing moves it except you.</p>`
+      : `<div class="three">
+          <label class="field">Due<input class="input" id="t-deadline" name="deadline" type="date" value="${e.deadline}"></label>
+          <label class="field">Total time<select class="input" id="t-total" name="totalMinutes">${minuteOptions(TOTALS, e.totalMinutes)}</select></label>
+          <div class="field">Priority${seg('t-set', e.priority, [['normal', 'Normal'], ['high', 'High']], 'data-k="priority"')}</div>
+        </div>
+        <div class="two">
+          <label class="field">Shortest block<select class="input" id="t-min" name="minBlock">${minuteOptions([5, 10, 15, 30, 45, 60], e.minBlock)}</select></label>
+          <label class="field">Longest block<select class="input" id="t-max" name="maxBlock">${minuteOptions([15, 30, 45, 60, 90, 120, 180], e.maxBlock)}</select></label>
+        </div>
+        ${p ? `<div class="preview"><p class="eyebrow">${isNew ? 'It will go here' : 'Planned'} (drag any of them later)</p>
+          ${blocks.map((b) => `<span class="pv" style="${tint(e.id)}"><i></i>${D.fmtDay(b.date, today)} · ${hhmm(b.start)}–${hhmm(b.end)}${b.pinned ? ` ${PIN}` : ''}</span>`).join('') || '<span class="small muted">Nothing left to place.</span>'}
+          ${p.unplaced ? `<div class="note note-warm"><p>${D.fmtMinutes(p.unplaced)} doesn’t fit before ${D.fmtDay(e.deadline, today)}. Try a later date, pick a time yourself, or make it a job.</p></div>` : ''}</div>` : ''}`}`;
+  }
+  const del = isNew ? '<span></span>' : ui.confirmDelete
+    ? `<span class="row"><span class="small">Delete “${esc(e.name)}”?</span><button type="button" class="btn btn-sm" data-act="task-delete">Delete</button><button type="button" class="btn-text" data-act="task-keep">Keep</button></span>`
+    : `<span class="row">${existingJob && !existingJob.done ? '<button type="button" class="btn-text" data-act="job-tomorrow">Move to tomorrow</button>' : ''}<button type="button" class="btn-text" data-act="task-ask-delete">Delete</button></span>`;
+  openSheet(`${sheetHead(title)}
+    <form id="task-form" class="stack">
+      ${kind}${body}
+      <div class="row" style="justify-content:space-between">${del}
+        <span class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn btn-primary" type="submit">${isNew ? (isJob ? 'Add job' : e.when === 'fixed' ? 'Add at that time' : 'Add to my week') : 'Save'}</button></span>
       </div>
-    </form>`, true);
+    </form>`, !isJob);
 }
 
 function saveTaskDraft() {
   const e = ui.editing;
-  if (!e.name.trim()) return toast('Give the task a name first.');
-  if (!e.deadline) return toast('Pick a due date.');
+  if (!e.name.trim()) return toast('Give it a name first.');
+  if (e.mode === 'job') {
+    const existing = jobById(e.id);
+    const data = { text: e.name.trim(), date: e.jobDate || today, where: e.where || undefined, at: e.jobAt ? toMin(e.jobAt) : undefined, minutes: e.jobAt ? +e.jobMinutes : existing?.minutes };
+    if (existing) Object.assign(existing, data);
+    else (state.jobs ||= []).push({ id: e.id, ...data, createdAt: today });
+    for (const k of ['where', 'at', 'minutes']) if (data[k] === undefined) delete (existing || jobById(e.id))[k];
+    reflowNow();
+    closeSheet();
+    toast(existing ? 'Saved.' : `Job added${data.date !== today ? ` for ${D.fmtDay(data.date, today).toLowerCase()}` : ''}.`);
+    return;
+  }
   const existing = taskById(e.id);
+  if (e.when === 'fixed' && !existing) {
+    const start = toMin(e.at || hhmm(Math.ceil((nowMin() + 15) / 15) * 15));
+    const len = +e.length || 30;
+    if (start + len > 24 * 60) return toast('That runs past midnight. Pick an earlier start.');
+    state.tasks.push({ id: e.id, name: e.name.trim(), deadline: e.day, totalMinutes: len, minBlock: Math.min(30, len), maxBlock: Math.max(len, 30), priority: e.priority, createdAt: today, tint: nextTint(),
+      blocks: [{ id: `${e.id}-${e.day}-${start}`, date: e.day, start, end: start + len, pinned: true }] });
+    reflowNow();
+    closeSheet();
+    toast(`Added: ${D.fmtDay(e.day, today)} ${hhmm(start)}–${hhmm(start + len)}.`);
+    return;
+  }
+  if (!e.deadline) return toast('Pick a due date.');
   const data = { name: e.name.trim(), deadline: e.deadline, totalMinutes: +e.totalMinutes, minBlock: +e.minBlock, maxBlock: Math.max(+e.minBlock, +e.maxBlock), priority: e.priority };
   if (existing) Object.assign(existing, data);
   else state.tasks.push({ id: e.id, ...data, createdAt: today, tint: nextTint(), blocks: [] });
@@ -952,12 +1169,17 @@ function saveTaskDraft() {
 }
 
 // ---------- a block: tap for options ----------
+function clashNote(date, ref) {
+  const c = clashesOn(state, date, calEvents()).find((x) => (x.item.block || x.item.slot || x.item.job) === ref);
+  return c ? `<div class="note note-warm"><p>⚠ This sits on top of ${esc(c.with.label)} (${hhmm(c.with.start)}–${hhmm(c.with.end)}).</p></div>` : '';
+}
 function blockSheet(id, kind, date) {
   if (kind === 'task') {
     const { t, b } = findBlock(id);
     if (!t) return;
     openSheet(`${sheetHead(esc(t.name))}
       <p class="lede">${D.fmtLong(b.date)}, ${hhmm(b.start)}–${hhmm(b.end)} · ${partOf(t, b)} · due ${D.fmtDay(t.deadline, today)}</p>
+      ${!b.done ? clashNote(b.date, b) : ''}
       <div class="stack">
         <button class="btn btn-primary" data-act="block-tick" data-id="${b.id}">${b.done ? 'Not done after all' : '✓ Mark done'}</button>
         ${!b.done ? `<button class="btn" data-act="start-timer" data-k="task" data-id="${b.id}">▶ Start a ${b.end - b.start}-minute timer</button>` : ''}
@@ -973,13 +1195,16 @@ function blockSheet(id, kind, date) {
     if (!p) return;
     openSheet(`${sheetHead(esc(h.name))}
       <p class="lede">${D.fmtLong(date)}, ${hhmm(p.start)}–${hhmm(p.end)}</p>
+      ${!h.log?.[date] ? clashNote(date, p) : ''}
       <div class="stack">
         <button class="btn btn-primary" data-act="habit-tick" data-id="${h.id}" data-date="${date}">${h.log?.[date] ? 'Not done after all' : '✓ Mark done'}</button>
         <button class="btn" data-act="start-timer" data-k="habit" data-id="${h.id}" data-date="${date}">▶ Start a ${p.end - p.start}-minute timer</button>
+        ${p.pinned ? `<button class="btn" data-act="clash-move" data-k="habit" data-id="${h.id}|${date}">Let it find a free time</button>` : ''}
         <button class="btn" data-act="habit-skip" data-id="${h.id}" data-date="${date}">Skip this one</button>
       </div>`);
     return;
   }
+  if (kind === 'job') { openJob(id); return; }
   if (kind === 'busy') {
     const [, d, bid] = id.split('|');
     const b = state.days[d]?.busy?.find((x) => x.id === bid);
@@ -988,23 +1213,30 @@ function blockSheet(id, kind, date) {
       <button class="btn" data-act="busy-remove" data-date="${d}" data-id="${bid}">Remove this busy time</button>`);
   }
 }
+function openJob(id) {
+  const j = jobById(id);
+  if (!j) return;
+  ui.editing = taskDraft({ mode: 'job', id: j.id, name: j.text, jobDate: j.done ? j.date : j.date < today ? today : j.date, jobAt: j.at != null ? hhmm(j.at) : '', jobMinutes: j.minutes || 15, where: j.where || '' });
+  ui.confirmDelete = false;
+  addSheet();
+}
 
 // ---------- add a busy time or a habit slot ----------
-function busySheet(date = today, from = 18 * 60) {
+function busySheet(date = today, from = 18 * 60, habitId = '') {
   const anytime = state.habits;
   openSheet(`${sheetHead('Add to the calendar')}
     <form id="busy-form" class="stack">
       ${seg('busy-kind', ui.busyKind || 'busy', [['busy', 'Busy time'], ['habit', 'A habit']])}
       ${ui.busyKind === 'habit'
-        ? (anytime.length ? `<label class="field">Habit<select class="input" name="habit" id="bz-habit">${anytime.map((h) => `<option value="${h.id}">${esc(h.name)} (${h.minutes} min)</option>`).join('')}</select></label>` : '<p class="muted">No habits yet. Add one in Progress.</p>')
+        ? (anytime.length ? `<label class="field">Habit<select class="input" name="habit" id="bz-habit">${anytime.map((h) => `<option value="${h.id}" ${h.id === habitId ? 'selected' : ''}>${esc(h.name)} (${h.minutes} min)</option>`).join('')}</select></label>` : '<p class="muted">No habits yet. Add one in Progress.</p>')
         : '<label class="field">What<input class="input" name="label" id="bz-label" placeholder="e.g. Dentist, extra shift, dinner with friends"></label>'}
       <div class="three">
         <label class="field">Day<input class="input" type="date" name="date" id="bz-date" value="${date}"></label>
         <label class="field">From<input class="input" type="time" name="from" id="bz-from" value="${hhmm(from)}"></label>
-        ${ui.busyKind === 'habit' ? '<span></span>' : '<label class="field">To<input class="input" type="time" name="to" id="bz-to" value="${hhmm(Math.min(from + 60, 24 * 60 - 1))}"></label>'}
+        ${ui.busyKind === 'habit' ? '<span></span>' : `<label class="field">To<input class="input" type="time" name="to" id="bz-to" value="${hhmm(Math.min(from + 60, 24 * 60 - 1))}"></label>`}
       </div>
       <button class="btn btn-primary" type="submit">Add</button>
-      <p class="small muted">${ui.busyKind === 'habit' ? 'It’s pinned where you put it. Drag it later if you like.' : 'Tasks will be placed around it. For regular shifts, add your rota link in Calendars instead.'}</p>
+      <p class="small muted">${ui.busyKind === 'habit' ? 'It’s pinned where you put it. Drag it later if you like.' : 'Tasks will be placed around it. For regular shifts, add your rota link in Calendars instead. For a quick job at a set time, use ＋ Add → Job.'}</p>
     </form>`);
 }
 
@@ -1041,10 +1273,12 @@ function calendarsSheet() {
           <label class="field small">Fri and Sat until<input class="input" type="time" data-hour="friSatEnd" id="hr-fs" value="${h.friSatEnd}"></label>
         </div>
         <label class="check-row"><input type="checkbox" id="hr-night" data-hour="nightRecovery" ${h.nightRecovery ? 'checked' : ''}> After a night shift, keep the day free until 14:00</label>
-        <div class="two">
-          <label class="field small">Most task time on a work day<select class="input" id="cap-w" data-cap="capWork">${minuteOptions([60, 90, 120, 150, 180, 240], s.capWork ?? 120)}</select></label>
-          <label class="field small">Most task time on a day off<select class="input" id="cap-o" data-cap="capOff">${minuteOptions([120, 180, 240, 300, 360, 480], s.capOff ?? 240)}</select></label>
+        <div class="three">
+          <label class="field small">Most task time after a long shift (10 h+)<select class="input" id="cap-l" data-cap="capLong"><option value="0" ${(s.capLong ?? 60) === 0 ? 'selected' : ''}>Nothing</option>${minuteOptions([30, 45, 60, 90, 120], s.capLong ?? 60)}</select></label>
+          <label class="field small">Most task time on a shorter work day<select class="input" id="cap-w" data-cap="capWork">${minuteOptions([60, 90, 120, 150, 180, 240], s.capWork ?? 120)}</select></label>
+          <label class="field small">Most task time on a day off<select class="input" id="cap-o" data-cap="capOff">${minuteOptions([60, 120, 180, 240, 300, 360], s.capOff ?? 180)}</select></label>
         </div>
+        <p class="small muted">Habits (gym, physio) and jobs don’t count towards these.</p>
         <p class="small muted">These are only for placing things automatically. You can drag anything to any time.</p>
       </div>
       <button class="btn btn-sm" data-act="export-ics" style="justify-self:start">Add my planned blocks to Apple Calendar (.ics)</button>
@@ -1133,6 +1367,16 @@ function toggleMic() {
 function fillFromWords() {
   const e = ui.editing;
   if (!e?.name) return;
+  if (e.mode === 'job') {
+    const j = parseJob(e.name, today);
+    if (j.date == null && j.at == null && !j.where) return;
+    if (j.text) e.name = j.text;
+    if (j.date) e.jobDate = j.date;
+    if (j.at != null) { e.jobAt = hhmm(j.at); if (j.minutes) e.jobMinutes = j.minutes; }
+    if (j.where) e.where = j.where;
+    addSheet();
+    return;
+  }
   const p = parseOne(e.name, today);
   if (!p.deadline && !p.minutes) return;
   if (p.name) e.name = p.name;
@@ -1159,6 +1403,7 @@ document.addEventListener('pointerdown', (e) => {
   let start; let end;
   if (kind === 'task') { const { b } = findBlock(el.dataset.block); if (!b || b.done) return; start = b.start; end = b.end; }
   else if (kind === 'habit') { const [hid, d] = el.dataset.block.split('|'); const p = state.habits.find((h) => h.id === hid)?.placed?.[d]; if (!p) return; start = p.start; end = p.end; }
+  else if (kind === 'job') { const j = jobById(el.dataset.block); if (!j || j.done || j.at == null) return; start = j.at; end = j.at + (j.minutes || 15); }
   else return; // busy times: a tap opens them (see the click handler)
   drag = { el, kind, id: el.dataset.block, resize, top0: el.parentElement.getBoundingClientRect().top, x0: e.clientX, y0: e.clientY, start, end, moved: false, col: el.parentElement, date: el.dataset.date, at: null };
   el.setPointerCapture?.(e.pointerId);
@@ -1198,6 +1443,8 @@ function endDrag() {
   if (d.kind === 'task') {
     const { b } = findBlock(d.id);
     Object.assign(b, { date: d.at.date, start: d.at.start, end: d.at.end, pinned: true });
+  } else if (d.kind === 'job') {
+    Object.assign(jobById(d.id), { date: d.at.date, at: d.at.start });
   } else {
     const [hid, from] = d.id.split('|');
     const h = state.habits.find((x) => x.id === hid);
@@ -1245,7 +1492,7 @@ async function exportICS() {
 
 // ---------- render ----------
 const VIEWS = { today: renderToday, week: renderWeek, tasks: renderTasks, progress: () => renderProgress({ state, today, esc, tint, ui, CHECK, nowMin: nowMin() }) };
-const WIDE = ['week', 'progress'];
+const WIDE = ['today', 'week', 'tasks', 'progress'];
 function currentView() {
   const h = location.hash.slice(1);
   return VIEWS[h] ? h : h === 'planner' ? 'week' : 'today';
@@ -1264,7 +1511,12 @@ function render() {
   const nws = $('#week-scroll');
   if (nws) {
     if (keep && !ui.scrollWeek) [nws.scrollLeft, nws.scrollTop] = keep;
-    else { nws.scrollTop = Math.max(0, (Math.max(H0, Math.min(nowMin(), 18 * 60) - 90) - H0) * ppm()); }
+    else {
+      // start at the first thing still to come this week (or 08:00), not at midnight or at "now"
+      const inWeek = weekDays().includes(today);
+      const from = inWeek ? (ui.weekFirst ?? 8 * 60) : Math.min(ui.weekFirst ?? 8 * 60, 8 * 60);
+      nws.scrollTop = Math.max(0, (from - 45 - H0) * ppm());
+    }
     ui.scrollWeek = false;
   }
 }
@@ -1272,19 +1524,93 @@ function render() {
 // ---------- actions ----------
 const habitBy = (id) => state.habits.find((x) => x.id === id);
 const actions = {
-  'add-task'() { ui.editing = taskDraft(); ui.confirmDelete = false; addSheet(); setTimeout(() => $('#t-name')?.focus(), 50); },
+  'add-task'(el) { ui.editing = taskDraft({ mode: el?.dataset?.mode || 'job' }); ui.confirmDelete = false; addSheet(); setTimeout(() => $('#t-name')?.focus(), 50); },
   'open-task'(el) {
     const t = taskById(el.dataset.id);
     if (!t) return;
-    ui.editing = { id: t.id, name: t.name, deadline: t.deadline, totalMinutes: t.totalMinutes, minBlock: t.minBlock || 30, maxBlock: t.maxBlock || 120, priority: t.priority };
+    ui.editing = taskDraft({ mode: 'task', id: t.id, name: t.name, deadline: t.deadline, totalMinutes: t.totalMinutes, minBlock: t.minBlock || 30, maxBlock: t.maxBlock || 120, priority: t.priority });
     ui.confirmDelete = false;
     addSheet();
   },
-  't-set'(el) { ui.editing[el.dataset.k] = el.dataset.v; addSheet(); },
+  't-mode'(el) { ui.editing.mode = el.dataset.v; addSheet(); },
+  't-set'(el) {
+    const e = ui.editing;
+    if (el.dataset.k === 'jobTime') e.jobAt = el.dataset.v === 'set' ? (e.jobAt || hhmm(Math.min(22 * 60, Math.ceil((nowMin() + 15) / 15) * 15))) : '';
+    else e[el.dataset.k] = el.dataset.v;
+    addSheet();
+  },
+  'j-day'(el) { ui.editing.jobDate = el.dataset.v === 'today' ? today : el.dataset.v === 'tomorrow' ? D.addDays(today, 1) : D.addDays(today, 2); addSheet(); },
+  't-day'(el) { ui.editing.day = el.dataset.v === 'today' ? today : el.dataset.v === 'tomorrow' ? D.addDays(today, 1) : D.addDays(today, 2); addSheet(); },
+  // jobs
+  'job-tick'(el) {
+    const j = jobById(el.dataset.id);
+    if (!j) return;
+    j.done = !j.done;
+    if (j.done) { j.doneOn = today; if (j.date < today) j.date = today; pop(el); toast(WARM[Math.floor(Math.random() * WARM.length)]); } else delete j.doneOn;
+    reflowNow();
+    if (!$('#sheet').hidden) closeSheet(); else render();
+  },
+  'job-open'(el) { openJob(el.dataset.id); },
+  'job-tomorrow'() {
+    const j = jobById(ui.editing.id);
+    if (!j) return;
+    j.date = D.addDays(today, 1);
+    reflowNow();
+    closeSheet();
+    toast('Moved to tomorrow.');
+  },
+  // a task that doesn't fit before its deadline
+  'ob-job'(el) {
+    const t = taskById(el.dataset.id);
+    if (!t) return;
+    const left = t.unplaced || taskLeft(t);
+    (state.jobs ||= []).push({ id: uid(), text: t.name, date: today, minutes: left <= 120 ? left : undefined, createdAt: today });
+    const covered = (t.blocks || []).filter((b) => b.done || b.kept || b.pinned || b.untimed);
+    if (!covered.length) state.tasks = state.tasks.filter((x) => x !== t);
+    else { t.blocks = covered; t.totalMinutes = covered.reduce((a, b) => a + b.end - b.start, 0); }
+    reflowNow();
+    render();
+    toast('It’s on your Jobs list now. Tick it off whenever it’s done.');
+  },
+  'ob-later'(el) {
+    const t = taskById(el.dataset.id);
+    if (!t) return;
+    t.deadline = D.addDays(t.deadline < today ? today : t.deadline, 1);
+    reflowNow();
+    render();
+    toast(t.unplaced ? `Due ${D.fmtDay(t.deadline, today).toLowerCase()}. ${D.fmtMinutes(t.unplaced)} still doesn’t fit.` : `Due ${D.fmtDay(t.deadline, today).toLowerCase()} now, and it fits.`);
+  },
+  'ob-drop'(el) {
+    const t = taskById(el.dataset.id);
+    if (!t) return;
+    const covered = (t.blocks || []).filter((b) => b.done || b.untimed);
+    if (!covered.length) state.tasks = state.tasks.filter((x) => x !== t);
+    else { t.blocks = covered; t.totalMinutes = covered.reduce((a, b) => a + b.end - b.start, 0); }
+    reflowNow();
+    render();
+    toast('Dropped. No problem.');
+  },
+  'clash-move'(el) {
+    if (el.dataset.k === 'task') {
+      const { t, b } = findBlock(el.dataset.id);
+      if (!t) return;
+      t.blocks = t.blocks.filter((x) => x !== b);
+    } else if (el.dataset.k === 'habit') {
+      const [hid, d] = el.dataset.id.split('|');
+      const h = habitBy(hid);
+      if (h?.placed?.[d]) delete h.placed[d];
+      if (h && !h.days?.length) { reflowNow(); render(); closeSheet(); ui.busyKind = 'habit'; busySheet(d, 18 * 60, h.id); return; }
+    } else { openJob(el.dataset.id); return; }
+    reflowNow();
+    if (!$('#sheet').hidden) closeSheet(); else render();
+    toast('Moved to a free time.');
+  },
+  'habit-place'(el) { ui.busyKind = 'habit'; busySheet(el.dataset.date || today, 18 * 60, el.dataset.id); },
   't-mic'() { toggleMic(); },
   'task-ask-delete'() { ui.confirmDelete = true; addSheet(); },
   'task-keep'() { ui.confirmDelete = false; addSheet(); },
   'task-delete'() {
+    if (ui.editing.mode === 'job') { state.jobs = state.jobs.filter((j) => j.id !== ui.editing.id); reflowNow(); closeSheet(); toast('Job deleted.'); return; }
     state.tasks = state.tasks.filter((t) => t.id !== ui.editing.id);
     reflowNow();
     closeSheet();
@@ -1495,6 +1821,19 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
   if (form.id === 'task-form') saveTaskDraft();
+  else if (form.id === 'job-quick') {
+    const raw = form.text.value.trim();
+    if (!raw) return;
+    const p = parseJob(raw, today);
+    const j = { id: uid(), text: p.text || raw, date: p.date || form.dataset.date || today, createdAt: today };
+    if (p.at != null) { j.at = p.at; j.minutes = p.minutes || 15; } else if (p.minutes) j.minutes = p.minutes;
+    if (p.where) j.where = p.where;
+    (state.jobs ||= []).push(j);
+    reflowNow();
+    render();
+    $('#job-quick input')?.focus();
+    toast(j.date !== today ? `Added for ${D.fmtDay(j.date, today).toLowerCase()}${j.at != null ? ` at ${hhmm(j.at)}` : ''}.` : j.at != null ? `Added at ${hhmm(j.at)}.` : 'Added.');
+  }
   else if (form.id === 'habit-form') saveHabit();
   else if (form.id === 'body-form') saveBody(form);
   else if (form.id === 'busy-form') {
@@ -1534,7 +1873,7 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (ui.editing && el.closest('#task-form') && el.name) {
-    ui.editing[el.name] = ['totalMinutes', 'minBlock', 'maxBlock'].includes(el.name) ? +el.value : el.value;
+    ui.editing[el.name] = ['totalMinutes', 'minBlock', 'maxBlock', 'length', 'jobMinutes'].includes(el.name) ? +el.value : el.value;
     return;
   }
   if (ui.editing && el.closest('#habit-form')) {

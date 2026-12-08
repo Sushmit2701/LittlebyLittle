@@ -18,7 +18,7 @@ create table if not exists public.chunker_records (
 -- What a row can be: tasks, habits, settings, planner days and weigh-ins.
 alter table public.chunker_records drop constraint if exists chunker_records_kind_check;
 alter table public.chunker_records add constraint chunker_records_kind_check
-  check (kind in ('task', 'habit', 'settings', 'day', 'body'));
+  check (kind in ('task', 'habit', 'settings', 'day', 'body', 'job'));
 
 create index if not exists chunker_records_user_updated on public.chunker_records (user_id, updated_at);
 
@@ -162,15 +162,15 @@ begin
   insert into public.chunker_records (user_id, kind, id, data, deleted, client_at)
   select uid, r->>'kind', r->>'id', r->'data', false, now()
     from jsonb_array_elements(p_rows) r
-   where r->>'kind' in ('task', 'habit', 'day', 'body') and jsonb_typeof(r->'data') = 'object'
+   where r->>'kind' in ('task', 'habit', 'day', 'body', 'job') and jsonb_typeof(r->'data') = 'object'
   on conflict (user_id, kind, id) do update
     set data = excluded.data, deleted = false, client_at = now();
   get diagnostics n = row_count;
   -- removing a task: the row is kept but marked deleted, the same way the app syncs a deletion
   update public.chunker_records c set data = null, deleted = true, client_at = now()
     from jsonb_array_elements(p_rows) r
-   where (r->>'deleted')::boolean is true and r->>'kind' = 'task'
-     and c.user_id = uid and c.kind = 'task' and c.id = r->>'id';
+   where (r->>'deleted')::boolean is true and r->>'kind' in ('task', 'job')
+     and c.user_id = uid and c.kind = r->>'kind' and c.id = r->>'id';
   return n;
 end $$;
 revoke execute on function public.chunker_mcp_check(text) from public;

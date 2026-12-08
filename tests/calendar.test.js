@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultState } from '../js/store.js';
-import { reflow, itemsOn, reviewItems, taskLeft, freeOn, busyOn, dayWindow, upgradeTask, toMin } from '../js/calendar.js';
+import { reflow, itemsOn, reviewItems, taskLeft, freeOn, busyOn, dayWindow, upgradeTask, toMin, jobsFor, clashesOn } from '../js/calendar.js';
 import { parseICS } from '../js/icsparse.js';
 
 const MON = '2026-12-07';
@@ -163,4 +163,63 @@ test('old tasks keep their done work', () => {
   assert.ok(t.blocks[0].untimed && t.blocks[0].done);
   assert.equal(taskLeft(t), 90);
   assert.equal(t.chunks, undefined);
+});
+
+// ---------- v14: long shifts, far deadlines, jobs, clashes, habits with no room ----------
+const longDays = (dates) => dates.map((date) => ({ date, start: 480, end: 1230, title: 'Long day', allDay: false }));
+
+test('after a long shift only a little task time is placed (60 min by default)', () => {
+  const s = defaultState();
+  s.tasks.push({ id: 'a', name: 'A', deadline: '2026-12-09', totalMinutes: 120, minBlock: 30, maxBlock: 120, priority: 'normal', blocks: [] });
+  reflow(s, MON, 17 * 60, longDays([MON, '2026-12-08', '2026-12-09']));
+  const mon = s.tasks[0].blocks.filter((b) => b.date === MON).reduce((a, b) => a + b.end - b.start, 0);
+  assert.ok(mon <= 60, `placed ${mon} min after a long day`);
+});
+
+test('a task due tomorrow still gets tomorrow when today is full', () => {
+  const s = defaultState();
+  s.tasks.push({ id: 'a', name: 'A', deadline: '2026-12-08', totalMinutes: 30, minBlock: 30, maxBlock: 120, priority: 'normal', blocks: [] });
+  reflow(s, MON, 23 * 60, []);
+  assert.equal(s.tasks[0].unplaced, 0);
+  assert.equal(s.tasks[0].blocks[0].date, '2026-12-08');
+});
+
+test('a deadline weeks away goes in the week before it, not this weekend', () => {
+  const s = defaultState();
+  s.tasks.push({ id: 'los', name: 'LOS audit', deadline: '2026-12-31', totalMinutes: 240, minBlock: 30, maxBlock: 120, priority: 'normal', blocks: [] });
+  reflow(s, MON, 9 * 60, []);
+  assert.ok(s.tasks[0].blocks.every((b) => b.date >= '2026-12-24'), JSON.stringify(s.tasks[0].blocks.map((b) => b.date)));
+  assert.equal(s.tasks[0].unplaced, 0);
+});
+
+test('jobs: carried over until ticked; a timed job takes its time on the calendar', () => {
+  const s = defaultState();
+  s.jobs = [
+    { id: 'j1', text: 'Charge the car', date: '2026-12-05' },
+    { id: 'j2', text: 'Done one', date: '2026-12-05', done: true, doneOn: '2026-12-05' },
+    { id: 'j3', text: 'Call ward', date: MON, at: 18 * 60, minutes: 15 },
+  ];
+  assert.deepEqual(jobsFor(s, MON, MON).map((j) => j.id), ['j3', 'j1']);
+  assert.deepEqual(jobsFor(s, '2026-12-05', MON).map((j) => j.id), ['j1', 'j2']);
+  const it = itemsOn(s, MON, []).find((i) => i.kind === 'job');
+  assert.equal(it.start, 18 * 60);
+  assert.ok(freeOn(s, MON, [], MON, 8 * 60).every(([a, b]) => b <= 18 * 60 - 10 || a >= 18 * 60 + 25));
+});
+
+test('a pinned block on a shift is flagged; a habit with no room is listed, not dropped silently', () => {
+  const s = defaultState();
+  s.habits.push({ id: 'c', name: 'Course', minutes: 60, days: [], log: {}, placed: { [MON]: { start: 630, end: 690, pinned: true } } });
+  s.habits.push({ id: 'g', name: 'Gym', minutes: 60, days: [1], log: {}, placed: {}, since: '2026-11-01' });
+  const ev = [{ date: MON, start: 480, end: 1380, title: 'Long day', allDay: false }];
+  reflow(s, MON, 7 * 60, ev);
+  assert.deepEqual(clashesOn(s, MON, ev).map((c) => c.item.label), ['Course']);
+  assert.ok(s.habits[1].missing.includes(MON));
+});
+
+test('a skipped habit slot is not drawn and not asked about', () => {
+  const s = defaultState();
+  s.habits.push({ id: 'g', name: 'Gym', minutes: 60, days: [1], log: {}, since: '2026-11-01', placed: { [MON]: { start: 480, end: 540, kept: true, skipped: true } } });
+  reflow(s, '2026-12-08', 9 * 60, []);
+  assert.equal(itemsOn(s, MON, []).filter((i) => i.kind === 'habit').length, 0);
+  assert.equal(reviewItems(s, '2026-12-08', 9 * 60).length, 0);
 });

@@ -11,6 +11,10 @@
 //   did it, reschedule, or drop. Nothing silently moves.
 // - Busy time comes from your calendars (rota) and anything you add by hand. After a night shift
 //   that ends in the morning, nothing is placed until early afternoon.
+// - Jobs are quick things for a day (work or home) with no set time. They're a checklist, not
+//   blocks. A job given a time shows on the calendar there, and tasks are placed around it.
+// - Work days get less task time, and days after a long shift (10 h+) less again. Deadlines more
+//   than a week away are placed in the week before them, not in your next free weekend.
 import { addDays, weekday, diffDays } from './dates.js';
 
 export const toMin = (hhmm) => { const [h, m] = String(hhmm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
@@ -52,6 +56,31 @@ export function busyOn(state, date, events = []) {
 }
 
 const blockMin = (b) => b.end - b.start;
+export const jobLen = (j) => Math.max(5, j.minutes || 15);
+const LONG_SHIFT = 10 * 60;
+
+/** Jobs for a day: the day's own, plus open ones carried over from earlier days. */
+export function jobsFor(state, date, today) {
+  return (state.jobs || []).filter((j) => (j.done ? (j.doneOn || j.date) === date : j.date === date || (date === today && j.date < today)))
+    .sort((a, b) => (a.done - b.done) || ((a.at ?? 9999) - (b.at ?? 9999)) || a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+}
+
+/** Longest calendar shift on a date, in minutes (0 if none). */
+export function shiftOn(events, date) {
+  return events.filter((e) => e.date === date && !e.allDay).reduce((m, e) => Math.max(m, e.end - e.start), 0);
+}
+
+/** Task blocks and habit slots that sit on top of a shift or busy time. */
+export function clashesOn(state, date, events = []) {
+  const busy = busyOn(state, date, events);
+  const out = [];
+  for (const it of itemsOn(state, date, events)) {
+    if (!['task', 'habit'].includes(it.kind) || it.done || it.block?.done) continue; // jobs are fine during a shift: you do them at work
+    const hit = busy.find((b) => it.start < b.end && it.end > b.start);
+    if (hit) out.push({ item: it, with: hit });
+  }
+  return out;
+}
 export const isPast = (b, today, nowMin) => b.date < today || (b.date === today && b.end <= nowMin);
 const hasStarted = (b, today, nowMin) => b.date < today || (b.date === today && b.start < nowMin);
 
@@ -86,7 +115,8 @@ export function freeOn(state, date, events, today, nowMin, extraTaken = []) {
   for (const b of busyOn(state, date, events)) free = subtract(free, [b.start - (b.source === 'calendar' ? SHIFT_GAP : GAP), b.end + (b.source === 'calendar' ? SHIFT_GAP : GAP)]);
   const taken = [...extraTaken];
   for (const t of state.tasks) for (const b of t.blocks || []) if (b.date === date && !b.untimed) taken.push([b.start, b.end]);
-  for (const h of state.habits) { const p = h.placed?.[date]; if (p) taken.push([p.start, p.end]); }
+  for (const h of state.habits) { const p = h.placed?.[date]; if (p && !p.skipped) taken.push([p.start, p.end]); }
+  for (const j of state.jobs || []) if (j.date === date && j.at != null && !j.done) taken.push([j.at, j.at + jobLen(j)]);
   for (const [a, b] of taken) free = subtract(free, [a - GAP, b + GAP]);
   return free.filter(([a, b]) => b - a >= 15);
 }
@@ -107,9 +137,8 @@ const taskMinutesOn = (state, date) => state.tasks.reduce((a, t) => a + (t.block
  */
 export function reflow(state, today, nowMin, events = []) {
   const changed = { tasks: new Set(), habits: new Set() };
-  const caps = { work: state.settings.capWork ?? 120, off: state.settings.capOff ?? 240 };
-  const isWorkDay = (d) => events.some((e) => e.date === d && !e.allDay && e.end - e.start >= 4 * 60);
-  const capFor = (d) => (isWorkDay(d) ? caps.work : caps.off);
+  const caps = { long: state.settings.capLong ?? 60, work: state.settings.capWork ?? 120, off: state.settings.capOff ?? 180 };
+  const capFor = (d) => { const s = shiftOn(events, d); return s >= LONG_SHIFT ? caps.long : s >= 4 * 60 ? caps.work : caps.off; };
 
   // 1. clear future, untouched blocks and habit slots
   for (const t of state.tasks) {
@@ -120,7 +149,8 @@ export function reflow(state, today, nowMin, events = []) {
   }
   for (const h of state.habits) {
     const before = JSON.stringify(h.placed || {});
-    h.placed = Object.fromEntries(Object.entries(h.placed || {}).filter(([d, p]) => p.pinned || p.kept || d < today || (d === today && p.start < nowMin) || h.log?.[d]));
+    h.placed = Object.fromEntries(Object.entries(h.placed || {}).filter(([d, p]) => p.pinned || p.kept || p.skipped || d < today || (d === today && p.start < nowMin) || h.log?.[d]));
+    h.missing = [];
     for (const [d, p] of Object.entries(h.placed)) if (!p.pinned && !p.kept && (d < today || (d === today && p.start < nowMin))) p.kept = true;
     h._before = before;
   }
@@ -134,6 +164,7 @@ export function reflow(state, today, nowMin, events = []) {
       const len = Math.max(10, Math.min(h.minutes || 30, 180));
       const free = pickOrder(freeOn(state, d, events, today, nowMin)).find(([a, b]) => b - a >= len);
       if (free) h.placed[d] = { start: free[0], end: free[0] + len, auto: true };
+      else if (i < 7) h.missing.push(d); // no room that day: said out loud, not silently dropped
     }
   }
 
@@ -152,30 +183,37 @@ export function reflow(state, today, nowMin, events = []) {
     const days = [];
     for (let d = today; d <= target; d = addDays(d, 1)) days.push(d);
     if (!t.overdue && t.deadline > target) days.push(t.deadline); // the deadline day itself, as a last resort
-    // round-robin over the days, one block per day per pass, so work spreads out instead of piling up
-    for (let pass = 0; pass < 12 && left > 0; pass++) {
-      let placed = false;
-      for (const d of days) {
-        if (left <= 0) break;
-        if (d === t.deadline && days.length > 1 && pass === 0 && !t.overdue) continue; // keep the deadline day free if possible
-        const room = capFor(d) - taskMinutesOn(state, d);
-        if (room < Math.min(minB, left)) continue;
-        const free = pickOrder(freeOn(state, d, events, today, nowMin));
-        const want = Math.min(maxB, left, room);
-        // a stretch that fits the whole block if possible, otherwise one that fits at least the shortest
-        const slot = free.find(([a, b]) => b - a >= want) || free.find(([a, b]) => b - a >= Math.min(minB, left));
-        if (!slot) continue;
-        let len = Math.min(want, slot[1] - slot[0]);
-        if (len < Math.min(minB, left)) continue;
-        len = Math.floor(len / 5) * 5;
-        // don't leave a tiny leftover: take it now if it's under the shortest block
-        if (left - len > 0 && left - len < minB && slot[1] - slot[0] >= left) len = left;
-        t.blocks.push({ id: `${t.id}-${d}-${slot[0]}`, date: d, start: slot[0], end: slot[0] + len });
-        left -= len;
-        placed = true;
+    const place = (list) => {
+      // round-robin over the days, one block per day per pass, so work spreads out instead of piling up
+      for (let pass = 0; pass < 12 && left > 0; pass++) {
+        let placed = false;
+        let skipped = false;
+        for (const d of list) {
+          if (left <= 0) break;
+          if (d === t.deadline && list.length > 1 && pass === 0 && !t.overdue) { skipped = true; continue; } // keep the deadline day free if possible
+          const room = capFor(d) - taskMinutesOn(state, d);
+          if (room < Math.min(minB, left)) continue;
+          const free = pickOrder(freeOn(state, d, events, today, nowMin));
+          const want = Math.min(maxB, left, room);
+          // a stretch that fits the whole block if possible, otherwise one that fits at least the shortest
+          const slot = free.find(([a, b]) => b - a >= want) || free.find(([a, b]) => b - a >= Math.min(minB, left));
+          if (!slot) continue;
+          let len = Math.min(want, slot[1] - slot[0]);
+          if (len < Math.min(minB, left)) continue;
+          len = Math.floor(len / 5) * 5;
+          // don't leave a tiny leftover: take it now if it's under the shortest block
+          if (left - len > 0 && left - len < minB && slot[1] - slot[0] >= left) len = left;
+          t.blocks.push({ id: `${t.id}-${d}-${slot[0]}`, date: d, start: slot[0], end: slot[0] + len });
+          left -= len;
+          placed = true;
+        }
+        if (!placed && !(skipped && pass === 0)) break; // the deadline day still gets its turn
       }
-      if (!placed) break;
-    }
+    };
+    // a far-off deadline: try the week before it first, so this weekend isn't filled with it
+    const late = days.length > 8 ? days.filter((d) => d >= addDays(target, -6)) : null;
+    if (late) place(late);
+    place(days);
     t.unplaced = left;
     t.blocks.sort((a, b) => a.date.localeCompare(b.date) || a.start - b.start);
   }
@@ -192,7 +230,8 @@ export function itemsOn(state, date, events = []) {
     const vis = visibleBlocks(t);
     vis.forEach((b) => { if (b.date === date) out.push({ kind: 'task', start: b.start, end: b.end, label: t.name, task: t, block: b, part: vis.indexOf(b) + 1, parts: vis.length + (t.unplaced ? 1 : 0) }); });
   }
-  for (const h of state.habits) { const p = h.placed?.[date]; if (p) out.push({ kind: 'habit', start: p.start, end: p.end, label: h.name, habit: h, slot: p, done: !!h.log?.[date] }); }
+  for (const j of state.jobs || []) if (j.date === date && j.at != null) out.push({ kind: 'job', start: j.at, end: j.at + jobLen(j), label: j.text, job: j, done: !!j.done });
+  for (const h of state.habits) { const p = h.placed?.[date]; if (p && !p.skipped) out.push({ kind: 'habit', start: p.start, end: p.end, label: h.name, habit: h, slot: p, done: !!h.log?.[date] }); }
   for (const e of events) if (e.date === date && e.allDay) out.push({ kind: 'allday', start: 0, end: 0, label: e.title });
   return out.sort((a, b) => a.start - b.start || (a.kind === 'event' ? -1 : 1));
 }

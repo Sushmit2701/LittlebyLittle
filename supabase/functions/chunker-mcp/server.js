@@ -12,20 +12,21 @@ import {
 } from './lib/life.js';
 import { cleanTask, cleanHabit } from './lib/sync-merge.js';
 import {
-  reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast,
+  reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast, jobsFor, clashesOn,
 } from './lib/calendar.js';
 import { fetchCalendars as fetchCalendarsDefault } from './lib/fetch-calendars.js';
 import { weekTrend, activeStreak, level } from './lib/meter.js';
 
-const SERVER = { name: 'daily-chunker', version: '2.0.0' };
+const SERVER = { name: 'daily-chunker', version: '2.1.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TINTS = ['pink', 'amber', 'green', 'blue', 'violet'];
 
 const INSTRUCTIONS = `Daily Chunker is the user's personal planner: a week calendar (like Reclaim). The user is a surgical registrar in the UK; their shifts come from their rota calendar. They want calm, small steps and no guilt.
-How it works: tasks have a deadline and a total time; the app splits them into blocks (30 min to 2 h by default) and places them in free time before the deadline, around shifts. Blocks the user moves are pinned. Blocks whose time passed without a tick wait for the user: did it, reschedule, or drop.
+Two kinds of things: JOBS are quick things for a day (work or home, e.g. "submit ISCP", "charge the car") with no time slot: a checklist the user ticks whenever, even at work. TASKS are bigger: they have a deadline and a total time; the app splits them into blocks (30 min to 2 h by default) and places them in free time before the deadline, around shifts. Blocks the user moves are pinned. Blocks whose time passed without a tick wait for the user: did it, reschedule, or drop.
 How to help:
 - When they talk about their day or week, call get_day (or get_week) first.
-- Things with a deadline → add_task (ask roughly how long it'll take if they didn't say). Fixed appointments → add_busy.
+- Quick things for today/tomorrow (under ~30 min, or doable at work) → add_job (a time is optional). Bigger things with a deadline → add_task (ask roughly how long it'll take if they didn't say). Fixed appointments → add_busy.
+- If get_day says a task doesn't fit before its deadline, offer: make it a job, push the deadline, or drop it.
 - "Do X tomorrow at 2" → move_block. "I did X" → mark_done. "I didn't get to X" → reschedule.
 - Gym, calories (stayed under the limit or not), weight, body fat → log_checkin.
 - Be warm and short. Never shame missed days; one miss never breaks a streak.`;
@@ -47,7 +48,9 @@ function buildState(rows) {
     else if (r.kind === 'habit') s.habits.push({ placed: {}, ...r.data });
     else if (r.kind === 'day') s.days[r.id] = r.data;
     else if (r.kind === 'body') s.body[r.id] = r.data;
+    else if (r.kind === 'job') (s.jobs ||= []).push(JSON.parse(JSON.stringify(r.data)));
   }
+  s.jobs ||= [];
   for (const t of s.tasks) t.blocks ||= [];
   return s;
 }
@@ -76,6 +79,7 @@ async function load(env) {
 const taskRow = (t) => ({ kind: 'task', id: t.id, data: cleanTask(t) });
 const habitRow = (h) => ({ kind: 'habit', id: h.id, data: cleanHabit(h) });
 const dayRow = (date, data) => ({ kind: 'day', id: date, data });
+const jobRow = (j) => ({ kind: 'job', id: j.id, data: j });
 const fmtDate = (d, today) => {
   const rel = D.fmtDay(d, today);
   return rel === 'Today' || rel === 'Tomorrow' || rel === 'Yesterday' ? `${rel.toLowerCase()} (${D.fmtLong(d)})` : D.fmtLong(d);
@@ -116,7 +120,9 @@ function dayLines(ctx, date) {
       const st = it.block.done ? ' ✓ done' : isPast(it.block, today, nowMin) ? ' — time passed, not ticked' : '';
       out.push(`- ${t} ${it.label} (part ${it.part} of ${it.parts}, due ${D.fmtDay(it.task.deadline, today)}${it.block.pinned ? ', pinned' : ''})${st}`);
     } else if (it.kind === 'habit') out.push(`- ${t} ${it.label} (habit)${it.done ? ' ✓ done' : ''}`);
+    else if (it.kind === 'job') out.push(`- ${t} ${it.label} (job at a set time)${it.done ? ' ✓ done' : ''}`);
   }
+  for (const c of clashesOn(s, date, events)) if (!isPast(c.item.block || { date, end: c.item.end }, today, nowMin)) out.push(`  ⚠ ${c.item.label} overlaps ${c.with.label}: offer to move it`);
   return out;
 }
 
@@ -129,6 +135,12 @@ function describeDay(ctx, date) {
   if (date === today) {
     const rv = reviewItems(s, today, nowMin);
     if (rv.length) lines.push(`Waiting for the user to decide (past, not ticked; offer: did it / reschedule / drop, don't push):\n${rv.map((r) => r.kind === 'task' ? `- ${r.task.name}: ${D.fmtDay(r.block.date, today)} ${hhmm(r.block.start)}–${hhmm(r.block.end)}` : `- ${r.habit.name} (habit): ${D.fmtDay(r.date, today)}`).join('\n')}`);
+  }
+  const jobs = jobsFor(s, date, today);
+  if (jobs.length) lines.push(`Jobs (checklist, no slot needed):\n${jobs.map((j) => `- ${j.done ? '✓ ' : ''}${j.text}${j.at != null ? ` at ${hhmm(j.at)}` : ''}${j.where ? ` (${j.where})` : ''}${!j.done && j.date < date ? ` (carried over from ${D.fmtDay(j.date, today)})` : ''}`).join('\n')}`);
+  if (date === today) {
+    const tight = s.tasks.filter((t) => t.unplaced > 0 && t.deadline <= D.addDays(today, 1));
+    if (tight.length) lines.push(`Doesn't fit before its deadline (offer: make it a job, push the deadline, or drop):\n${tight.map((t) => `- ${t.name}: ${D.fmtMinutes(t.unplaced)} doesn't fit, due ${D.fmtDay(t.deadline, today)}`).join('\n')}`);
   }
   const any = s.habits.filter(isAnytime);
   if (any.length) lines.push(`Anytime habits (placed only when the user asks, with move_block):\n${any.map((h) => { const a = anytimeStats(h, today); return `- ${h.name} (${h.minutes} min${a.last ? `, last done ${a.daysSince === 0 ? 'today' : `${a.daysSince} day(s) ago`}` : ', not done yet'})`; }).join('\n')}`);
@@ -191,6 +203,40 @@ const TOOLS = [
     annotations: { title: 'Add a task', readOnlyHint: false, destructiveHint: false },
   },
   {
+    name: 'add_job',
+    description: 'Add a quick job for a day (work or home): no time slot needed, it goes on that day\'s checklist and carries over until ticked. Optionally at a set time (then it shows on the calendar).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string' },
+        date: { type: 'string', description: 'YYYY-MM-DD; defaults to today' },
+        at: { type: 'string', description: 'Optional start time HH:MM (24-hour)' },
+        minutes: { type: 'integer', description: 'Optional: how long it takes' },
+        where: { type: 'string', enum: ['work', 'home'] },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Add a job', readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: 'update_job',
+    description: 'Change a job found by text (matched loosely): move it to another day, set or clear its time, or remove it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        job: { type: 'string' },
+        date: { type: 'string', description: 'YYYY-MM-DD' },
+        at: { type: 'string', description: 'HH:MM, or "none" to clear the time' },
+        rename: { type: 'string' },
+        remove: { type: 'boolean' },
+      },
+      required: ['job'],
+      additionalProperties: false,
+    },
+    annotations: { title: 'Change a job', readOnlyHint: false, destructiveHint: true },
+  },
+  {
     name: 'update_task',
     description: 'Change a task, found by name (matched loosely): deadline, total time, block sizes, priority or name; or remove it. Done work is kept. Ask the user before removing a task.',
     inputSchema: {
@@ -240,7 +286,7 @@ const TOOLS = [
   },
   {
     name: 'mark_done',
-    description: 'Tick things off by name: task blocks (on the date, or the most recent unticked one) and habits. Names are matched loosely.',
+    description: 'Tick things off by name: jobs, task blocks (on the date, or the most recent unticked one) and habits. Names are matched loosely.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -295,7 +341,7 @@ function bestMatch(query, options) {
   }
   return score >= 0.5 ? best : null;
 }
-const blockLen = (v, name) => { const m = Math.round(+v); if (!(m >= 10 && m <= 480)) throw new Error(`${name} must be between 10 and 480 minutes`); return m; };
+const blockLen = (v, name) => { const m = Math.round(+v); if (!(m >= 5 && m <= 480)) throw new Error(`${name} must be between 10 and 480 minutes`); return m; };
 
 async function callTool(name, args, env) {
   const ctx = await load(env);
@@ -324,6 +370,28 @@ async function callTool(name, args, env) {
     refit();
     await db.write(key, [taskRow(t)]);
     return `Added "${t.name}" (${D.fmtMinutes(minutes)}, due ${D.fmtLong(deadline)}). Planned: ${placements(t, today)}.${t.unplaced ? ` ${D.fmtMinutes(t.unplaced)} doesn't fit before the deadline yet: suggest a later deadline or longer blocks.` : ''}`;
+  }
+
+  if (name === 'add_job') {
+    const text = String(args.text || '').trim().slice(0, 160);
+    if (!text) throw new Error('text is required');
+    const j = { id: uid(), text, date: pickDate(args.date, today), createdAt: today };
+    if (args.at) { j.at = pickTime(args.at, 'at'); j.minutes = args.minutes ? Math.max(2, Math.min(240, Math.round(+args.minutes))) : 15; } else if (args.minutes) j.minutes = Math.max(2, Math.min(240, Math.round(+args.minutes)));
+    if (args.where === 'work' || args.where === 'home') j.where = args.where;
+    s.jobs.push(j);
+    await db.write(key, [jobRow(j)]);
+    return `Job added for ${fmtDate(j.date, today)}${j.at != null ? ` at ${hhmm(j.at)}` : ''}: ${j.text}.`;
+  }
+
+  if (name === 'update_job') {
+    const m = bestMatch(args.job, s.jobs.filter((j) => !j.done).map((j) => ({ name: j.text, j })))?.j;
+    if (!m) return `Couldn't find an open job like "${args.job}". Open jobs: ${s.jobs.filter((j) => !j.done).map((j) => j.text).join('; ') || 'none'}.`;
+    if (args.remove) { await db.write(key, [{ kind: 'job', id: m.id, deleted: true }]); return `Removed the job "${m.text}".`; }
+    if (args.date) m.date = pickDate(args.date, today);
+    if (args.at === 'none') { delete m.at; } else if (args.at) { m.at = pickTime(args.at, 'at'); m.minutes ||= 15; }
+    if (args.rename) m.text = String(args.rename).trim().slice(0, 160);
+    await db.write(key, [jobRow(m)]);
+    return `Job updated: ${m.text}, ${fmtDate(m.date, today)}${m.at != null ? ` at ${hhmm(m.at)}` : ''}.`;
   }
 
   if (name === 'update_task') {
@@ -397,10 +465,15 @@ async function callTool(name, args, env) {
     const hit = [];
     const miss = [];
     for (const q of args.things || []) {
-      const opts = [...s.tasks.map((t) => ({ name: t.name, t })), ...s.habits.map((h) => ({ name: h.name, h }))];
+      const opts = [...s.jobs.filter((j) => !j.done).map((j) => ({ name: j.text, j })), ...s.tasks.map((t) => ({ name: t.name, t })), ...s.habits.map((h) => ({ name: h.name, h }))];
       const m = bestMatch(q, opts);
       if (!m) { miss.push(q); continue; }
-      if (m.t) {
+      if (m.j) {
+        Object.assign(m.j, { done: true, doneOn: date });
+        if (m.j.date < date) m.j.date = date;
+        rows.set(`job:${m.j.id}`, m.j);
+        hit.push(`${m.j.text} (job)`);
+      } else if (m.t) {
         const t = m.t;
         const undone = visibleBlocks(t).filter((b) => !b.done);
         const b = undone.find((x) => x.date === date)
@@ -424,7 +497,7 @@ async function callTool(name, args, env) {
       }
     }
     refit();
-    if (rows.size) await db.write(key, [...rows.entries()].map(([k, x]) => (k.startsWith('task') ? taskRow(x) : habitRow(x))));
+    if (rows.size) await db.write(key, [...rows.entries()].map(([k, x]) => (k.startsWith('task') ? taskRow(x) : k.startsWith('job') ? jobRow(x) : habitRow(x))));
     return `${hit.length ? `Ticked: ${hit.join('; ')}.` : 'Nothing ticked.'}${miss.length ? ` Couldn't find: ${miss.join('; ')} (call get_day to see the names).` : ''}`;
   }
 

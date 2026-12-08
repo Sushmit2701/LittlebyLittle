@@ -14,8 +14,9 @@ export function cleanTask(t) {
   return { ...rest, blocks: t.blocks.filter(isRecord) };
 }
 export function cleanHabit(h) {
-  if (!h.placed) return h;
-  return { ...h, placed: Object.fromEntries(Object.entries(h.placed).filter(([, p]) => p.pinned || p.kept || p.skipped)) };
+  const { missing, ...rest } = h;
+  if (!h.placed) return rest;
+  return { ...rest, placed: Object.fromEntries(Object.entries(h.placed).filter(([, p]) => p.pinned || p.kept || p.skipped)) };
 }
 
 export const syncedSettings = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !LOCAL_SETTINGS.includes(k)));
@@ -25,6 +26,7 @@ export function toRows(state) {
   const m = new Map();
   for (const t of state.tasks) m.set('task:' + t.id, cleanTask(t));
   for (const h of state.habits) m.set('habit:' + h.id, cleanHabit(h));
+  for (const j of state.jobs || []) m.set('job:' + j.id, j);
   m.set('settings:main', syncedSettings(state.settings));
   for (const [d, v] of Object.entries(state.days || {})) m.set('day:' + d, v);
   for (const [d, v] of Object.entries(state.body || {})) m.set('body:' + d, v);
@@ -98,6 +100,7 @@ export function mergeRecord(kind, local, remote, localAt, remoteAt) {
     return out;
   }
   if (kind === 'body') return { ...other, ...base };
+  if (kind === 'job' && other.done && !base.done) return { ...base, done: true, doneOn: other.doneOn };
   return base;
 }
 
@@ -125,7 +128,8 @@ export function applyRecord(state, kind, id, value) {
     store[id] = JSON.parse(JSON.stringify(value));
     return true;
   }
-  const list = kind === 'task' ? state.tasks : kind === 'habit' ? state.habits : null;
+  if (kind === 'job') state.jobs ||= [];
+  const list = kind === 'task' ? state.tasks : kind === 'habit' ? state.habits : kind === 'job' ? state.jobs : null;
   if (!list) return false;
   const i = list.findIndex((x) => x.id === id);
   if (value === undefined) {
@@ -134,7 +138,7 @@ export function applyRecord(state, kind, id, value) {
     return true;
   }
   const next = JSON.parse(JSON.stringify(value));
-  const clean = kind === 'task' ? cleanTask : cleanHabit;
+  const clean = kind === 'task' ? cleanTask : kind === 'habit' ? cleanHabit : (x) => x;
   if (i >= 0 && hash(clean(list[i])) === hash(clean(next))) return false;
   // keep this device's own automatic placements; the app re-fits them around what arrived
   if (i >= 0 && kind === 'task' && next.blocks && list[i].blocks) {

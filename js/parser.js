@@ -172,3 +172,32 @@ export function parseDictation(text, today) {
   }
   return drafts;
 }
+
+const RE_CLOCK = /\b(?:at\s+)?(\d{1,2})[:.](\d{2})\s*(am|pm)?\b|\b(?:at\s+)?(\d{1,2})\s*(am|pm)\b/i;
+const RE_WHERE = /\b(?:at|from|in)\s+(work|the\s+hospital|hospital|home)\b|\b(?:on\s+the\s+ward)\b/i;
+
+/**
+ * A quick job typed in one line: "call Miss P's secretary tomorrow at 2pm, 5 min, at work".
+ * Returns { text, date, at, minutes, where }; anything not mentioned is null.
+ */
+export function parseJob(text, today) {
+  let s = normalise(text);
+  let at = null;
+  const c = s.match(RE_CLOCK);
+  if (c) {
+    let h = +(c[1] ?? c[4]);
+    const m = c[2] ? +c[2] : 0;
+    const ap = (c[3] || c[5] || '').toLowerCase();
+    if (ap === 'pm' && h < 12) h += 12;
+    if (ap === 'am' && h === 12) h = 0;
+    if (h < 24 && m < 60) { at = h * 60 + m; s = s.replace(c[0], ' '); }
+  }
+  let where = null;
+  const w = s.match(RE_WHERE);
+  if (w) { where = /home/i.test(w[0]) ? 'home' : 'work'; s = s.replace(w[0], ' '); }
+  const dur = parseDuration(s);
+  if (dur) s = s.replace(dur.match, ' ');
+  const dl = parseDeadline(s, today);
+  if (dl) s = s.replace(dl.match, ' ');
+  return { text: cleanName(s), date: dl ? dl.date : null, at, minutes: dur ? dur.minutes : null, where };
+}

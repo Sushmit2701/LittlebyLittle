@@ -25,22 +25,29 @@ Then open http://localhost:8080. Run the tests with `npm test` (Node 20 or newer
 
 ## How it works
 
+**Two kinds of things**
+
+- **Jobs**: quick things for a day, at work or at home (*submit ISCP*, *charge the car*). No time slot: they're a checklist you tick whenever, even mid-shift. Type one in the Jobs box and press Enter; *"call ward 4 at 2pm"*, *"post the forms tomorrow, at home"* and *"5 min"* are understood. A job you don't tick carries over to the next day. Give one a time and it shows on the calendar there (any length, even 2 minutes).
+- **Tasks**: bigger things with a deadline and a total time. They're split into blocks and placed around your shifts, or you can pick the time yourself (**I'll pick the time**: a day, a start and any length from 5 minutes).
+
 **Four screens** (a sidebar on iPad, a tab bar on iPhone)
 
-- **Today**: what's on today, in time order: shifts, task blocks and habits. Tick a block, or press ▶ to start a focus timer for it. Anything from earlier that wasn't ticked waits at the top: **Did it**, **Reschedule** (it goes into your next free time) or **Drop**. Nothing moves until you choose. Gym and calorie check-ins and your next deadlines sit alongside.
+- **Today**: **Needs a decision** at the top (only when something does): blocks from earlier that weren't ticked (**Did it**, **Reschedule** or **Drop**), tasks due today or tomorrow that don't fit (**Make it a job**, **Due tomorrow** or **Drop**), anything sitting on top of a shift, and habits with no room today. Then your **Jobs** checklist and the day's **Plan** (shift on one line, then blocks and habits; ▶ starts a focus timer). Check-ins, the meter and what's coming up sit alongside.
 - **Week**: the calendar. Your rota shifts are hatched grey; tasks are coloured blocks.
   - **Drag a block** to any day and time (snaps to 15 minutes). It's pinned there (📌), and everything else re-fits around it.
   - **Drag the bottom edge** to make it longer or shorter.
   - **Tap a block** to tick it, start its timer, unpin it, or say *not then* (it finds another time).
   - **Tap empty space** to add a busy time (dentist, dinner) or to put a habit on that day.
-- **Tasks**: every task with its progress, and where the next block is. Tap one to edit it. Adding a task shows where its blocks will go before you save. Dictation works: *"ST3 application by Wednesday, about 3 hours"*.
+- **Tasks**: every task with its progress, and where the next block is, plus today's jobs and jobs coming up. Tap one to edit it. Adding a task shows where its blocks will go before you save. Dictation works: *"ST3 application by Wednesday, about 3 hours"*.
 - **Progress**: habits, streaks, gym weeks, calories, weight and Pip the mouse.
 
 **How blocks are placed** (`js/calendar.js`)
 
 - Blocks go into free time from today until **the day before the deadline**, so you have a buffer. They're spread out over the days (one per day per pass) rather than piled up.
 - Weekdays from 08:00 to 22:00, weekends from 09:00, and Friday and Saturday until midnight. Afternoons are filled before mornings, but you can drag anything into a morning. All of this can be changed in **Calendars**.
-- At most 2 h of task time on a work day (a day with a shift of 4 hours or more) and 4 h on a day off. Change these in **Calendars**.
+- At most 1 h of task time after a long shift (10 h or more), 2 h on a shorter work day and 3 h on a day off. Change these in **Calendars**. Habits and jobs don't count towards them.
+- A deadline more than a week away is placed in the week before it, so your next free weekend isn't filled with it.
+- Something pinned on top of a shift is marked ⚠, and a set-day habit with no free time that day says so ("Gym: no room") instead of disappearing.
 - There's always a 30-minute gap after a shift and a 10-minute gap between blocks.
 - **Nights:** after a night shift, the next day is kept free until 14:00 (switch this off in Calendars).
 - Done, pinned and past blocks never move. Only future, untouched blocks re-fit, whenever something changes.

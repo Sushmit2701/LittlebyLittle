@@ -90,3 +90,17 @@ test('a new task from another device is added and can be planned', () => {
   assert.ok(s.tasks[0].blocks.length > 0);
   assert.equal(applyRecord(s, 'task', 'b', t), false, 'applying the same thing twice changes nothing');
 });
+
+test('jobs sync as their own records; a tick on either device wins', async () => {
+  const { toRows, mergeRecord, applyRecord } = await import('../js/sync-merge.js');
+  const st = { tasks: [], habits: [], jobs: [{ id: 'j', text: 'Post', date: '2026-12-08' }], settings: {}, days: {}, body: {} };
+  assert.ok(toRows(st).has('job:j'));
+  const merged = mergeRecord('job', { id: 'j', text: 'Post (renamed)', date: '2026-12-08' }, { id: 'j', text: 'Post', date: '2026-12-08', done: true, doneOn: '2026-12-08' }, '2026-12-08T10:00:00Z', '2026-12-08T09:00:00Z');
+  assert.equal(merged.done, true);
+  assert.equal(merged.text, 'Post (renamed)');
+  const fresh = { tasks: [], habits: [], settings: {}, days: {}, body: {} };
+  assert.equal(applyRecord(fresh, 'job', 'k', { id: 'k', text: 'New', date: '2026-12-09' }), true);
+  assert.equal(fresh.jobs[0].text, 'New');
+  assert.equal(applyRecord(fresh, 'job', 'k', undefined), true);
+  assert.equal(fresh.jobs.length, 0);
+});

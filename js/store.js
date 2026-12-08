@@ -6,12 +6,6 @@ export function defaultState() {
   return {
     version: 1,
     settings: {
-      dailyLimit: 90, // most minutes of task chunks on any one day
-      defaultChunk: 30,
-      preferredTime: 'morning', // morning | lunch | evening
-      slotTimes: { morning: '07:00', lunch: '12:30', evening: '19:30' },
-      offWeekdays: [], // 0 = Sunday … 6 = Saturday
-      unavailableDates: [], // 'YYYY-MM-DD' (on-call, leave …)
       aiKey: '',
       theme: 'auto',
       calMax: 1800, // "stayed under?" for calories
@@ -19,9 +13,9 @@ export function defaultState() {
     },
     tasks: [],
     habits: [],
-    days: {}, // 'YYYY-MM-DD' → { gym, cal, notes, todos, ink }
+    jobs: [], // quick things for a day: { id, text, date, done, doneOn, at?, minutes?, where? }
+    days: {}, // 'YYYY-MM-DD' → { gym, cal, busy }
     body: {}, // 'YYYY-MM-DD' → { kg, fat }
-    lockedDay: null, // a day where "Too much today" was pressed: nothing new is added to it
     lastPlanned: null,
     notice: null,
   };
@@ -38,7 +32,7 @@ export function load() {
     return {
       ...base,
       ...saved,
-      settings: { ...base.settings, ...saved.settings, slotTimes: { ...base.settings.slotTimes, ...(saved.settings?.slotTimes || {}) } },
+      settings: { ...base.settings, ...saved.settings },
     };
   } catch {
     return base;

@@ -55,7 +55,7 @@ test('speaks MCP: initialize, notifications, tools/list', async () => {
   assert.ok(init.body.result.instructions.includes('Reclaim'));
   assert.equal((await call(db, 'notifications/initialized')).status, 202);
   const list = await call(db, 'tools/list');
-  assert.deepEqual(list.body.result.tools.map((t) => t.name), ['get_day', 'get_week', 'add_task', 'update_task', 'move_block', 'add_busy', 'mark_done', 'reschedule', 'log_checkin', 'get_progress']);
+  assert.deepEqual(list.body.result.tools.map((t) => t.name), ['get_day', 'get_week', 'add_task', 'add_job', 'update_job', 'update_task', 'move_block', 'add_busy', 'mark_done', 'reschedule', 'log_checkin', 'get_progress']);
   for (const t of list.body.result.tools) assert.equal(t.inputSchema.type, 'object');
 });
 
@@ -167,4 +167,28 @@ test('an anytime habit is only placed when asked', async () => {
   for (const r of db.rows.values()) applyRecord(app, r.kind, r.id, r.data);
   reflow(app, '2026-12-07', 405);
   assert.ok(app.habits.find((h) => h.id === 'course').placed['2026-12-09'].pinned);
+});
+
+test('jobs: add one, it shows in the day, carries over, and ticks off', async () => {
+  const db = fakeDb();
+  seed(db);
+  let r = await tool(db, 'add_job', { text: 'Submit ISCP for Miss P', where: 'work' });
+  assert.match(r.content[0].text, /Job added for today/);
+  r = await tool(db, 'add_job', { text: 'Post the forms', date: '2026-12-07', at: '19:30', minutes: 5 });
+  assert.match(r.content[0].text, /19:30/);
+  const day = (await tool(db, 'get_day')).content[0].text;
+  assert.match(day, /Jobs \(checklist/);
+  assert.match(day, /Submit ISCP for Miss P \(work\)/);
+  assert.match(day, /19:30–19:35 Post the forms \(job at a set time\)/);
+  // an unticked job from an earlier day carries over to today
+  const old = { id: 'old', text: 'Charge the car', date: '2026-12-05', createdAt: '2026-12-05' };
+  db.rows.set('job:old', { kind: 'job', id: 'old', data: old });
+  assert.match((await tool(db, 'get_day')).content[0].text, /Charge the car \(carried over from Sat 5 Dec\)/);
+  r = await tool(db, 'mark_done', { things: ['charge car', 'iscp'] });
+  assert.match(r.content[0].text, /Charge the car \(job\)/);
+  assert.equal(db.rows.get('job:old').data.done, true);
+  assert.equal(db.rows.get('job:old').data.date, '2026-12-07');
+  r = await tool(db, 'update_job', { job: 'post forms', date: '2026-12-08', at: 'none' });
+  assert.match(r.content[0].text, /tomorrow/);
+  assert.equal(db.rows.get([...db.rows.keys()].find((k) => db.rows.get(k).data?.text === 'Post the forms')).data.at, undefined);
 });

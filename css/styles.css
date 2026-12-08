@@ -892,3 +892,98 @@ div.field .seg { justify-self: start; }
   .tile b { font-size: 1.1rem; white-space: normal; }
   .meter-line { font-size: 1.25rem; }
 }
+
+/* =====================================================================
+   Jobs, "needs a decision", and a tidier frame (v14)
+   ===================================================================== */
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; }
+.card-head .btn-text { font-weight: 800; }
+.page-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.page-head > .btn, .page-head > .row { align-self: end; }
+@media (max-width: 600px) {
+  .page-head > .btn { align-self: start; min-height: 42px; padding: 0 16px; }
+  .page-head h1 { font-size: 1.9rem; }
+  .page-head .lede { font-size: .95rem; }
+  .week-head { grid-template-columns: 1fr; }
+  .week-head .row { flex-wrap: nowrap; }
+  .week-head .row .icon-btn { width: 40px; height: 40px; }
+}
+
+/* the brand sits at the top of the sidebar on iPad, not floating over the page */
+@media (min-width: 900px) {
+  .topbar-inner { justify-content: flex-end; }
+  .topbar .brand { position: fixed; top: calc(24px + env(safe-area-inset-top, 0px)); left: max(34px, calc(env(safe-area-inset-left, 0px) + 14px)); z-index: 7; }
+}
+
+/* Today: two columns on iPad; one column on a phone, with jobs right after anything that needs you */
+.today-grid .o-need:empty, .today-grid .o-soon:empty { display: none; }
+@media (min-width: 1000px) { .view.wide .today-grid { grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr); } }
+@media (max-width: 999px) {
+  .today-grid > .col-main, .today-grid > .col-side { display: contents; }
+  .o-need { order: 1; } .o-jobs { order: 2; } .o-plan { order: 3; } .o-check { order: 4; } .o-meter { order: 5; } .o-soon { order: 6; }
+  .today-grid > div > div { min-width: 0; }
+}
+
+/* needs a decision */
+.review-card .rv + .rv { margin-top: 0; }
+.rv.tight { box-shadow: inset 4px 0 0 var(--c), 0 0 0 2px color-mix(in srgb, var(--amber) 35%, transparent); }
+
+/* jobs: a plain checklist */
+.jobs-card { display: grid; gap: 10px; }
+.job-add { display: flex; gap: 8px; }
+.job-add .input { flex: 1; min-width: 0; min-height: 46px; }
+.job-add .btn { min-height: 46px; width: 46px; padding: 0; font-size: 1.3rem; flex: none; }
+.jobs { list-style: none; margin: 0; padding: 0; display: grid; }
+.jl { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 2px; border-bottom: 1px solid var(--line); }
+.jl:last-child { border-bottom: 0; }
+.jl .tick.sm { width: 34px; height: 34px; margin: 0; }
+.job-body { display: grid; text-align: left; border: 0; background: none; padding: 4px 0; color: inherit; cursor: pointer; min-width: 0; font: inherit; }
+.job-body b { font-weight: 700; overflow-wrap: anywhere; }
+.job-body small { color: var(--muted); font-weight: 700; font-size: .8rem; }
+.jl.w-work .job-body small::before, .jl.w-home .job-body small::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.jl.w-work .job-body small::before { background: var(--blue); }
+.jl.w-home .job-body small::before { background: var(--amber); }
+.jl.is-done .job-body b { text-decoration: line-through; color: var(--muted); font-weight: 600; }
+.job-day { font-weight: 800; font-size: .84rem; color: var(--muted); margin: 10px 0 2px; }
+.job-day:first-of-type { margin-top: 4px; }
+
+/* the plan: shifts are one quiet line, not a big card */
+.ag-shift { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 8px 12px; border-radius: 14px; color: var(--muted); font-size: .9rem;
+  background: repeating-linear-gradient(135deg, transparent 0 7px, var(--rule) 7px 9px); }
+.ag-shift > span { font-variant-numeric: tabular-nums; font-weight: 800; }
+.ag-shift b { font-weight: 700; color: var(--ink); }
+.ag-shift small { font-weight: 700; }
+.ag.job { box-shadow: inset 4px 0 0 var(--muted); background: var(--well); }
+
+/* add sheet */
+.kind-pick { display: grid; gap: 6px; }
+.kind-pick .seg { justify-self: start; }
+.day-pick { gap: 8px; }
+.day-pick .input { max-width: 190px; min-height: 44px; }
+
+/* Week: deadline overflow, habits with no room, tiny blocks, clashes, timed jobs */
+.due.more { --c: var(--muted); }
+.ghost { max-width: 100%; font: inherit; font-size: .68rem; font-weight: 800; padding: 1px 7px; border-radius: 99px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 1.5px dashed var(--c); background: none; color: var(--c); cursor: pointer; }
+.wb.tiny { padding: 1px 6px; align-content: center; }
+.wb.tiny b { font-size: .72rem; line-height: 1.1; }
+.wb.tiny b small { font-size: .66rem; font-weight: 700; color: color-mix(in srgb, var(--ink) 60%, transparent); }
+.wb.clash { outline: 2px solid var(--amber); outline-offset: -2px; }
+.wb.job { background: var(--clay); border-left-style: dotted; box-shadow: 0 1px 4px var(--lo); }
+.wb.fixed { box-shadow: none; }
+.hint { margin-top: -10px; }
+@media (max-width: 600px) {
+  .wk { padding: 6px 4px 2px; }
+  .wk-scroll { max-height: calc(100dvh - 300px); min-height: 380px; }
+  .week-inner { min-width: 560px; }
+  .wheads, .wgrid { grid-template-columns: 38px repeat(7, minmax(0, 1fr)); }
+  .wline { left: 38px; }
+  .wh-hour { font-size: .64rem; right: 4px; }
+  .wn { width: 30px; height: 30px; font-size: 1.05rem; }
+  .hint { display: none; }
+}
+@media (max-width: 600px) {
+  .rv { padding: 10px 12px; }
+  .rv .acts { gap: 6px; }
+  .rv .btn-sm { min-height: 36px; padding: 0 10px; font-size: .86rem; }
+}
