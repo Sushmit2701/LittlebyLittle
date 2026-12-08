@@ -1432,15 +1432,16 @@ document.addEventListener('pointerdown', (e) => {
   const kind = el.dataset.kind;
   const resize = !!e.target.closest('[data-resize]');
   let start; let end;
-  if (kind === 'task') { const { b } = findBlock(el.dataset.block); if (!b || b.done) return; start = b.start; end = b.end; }
+  let still = false; // ticked things open on a tap but don't drag
+  if (kind === 'task') { const { b } = findBlock(el.dataset.block); if (!b) return; still = !!b.done; start = b.start; end = b.end; }
   else if (kind === 'habit') { const [hid, d] = el.dataset.block.split('|'); const p = state.habits.find((h) => h.id === hid)?.placed?.[d]; if (!p) return; start = p.start; end = p.end; }
-  else if (kind === 'job') { const j = jobById(el.dataset.block); if (!j || j.done || j.at == null) return; start = j.at; end = j.at + (j.minutes || 15); }
+  else if (kind === 'job') { const j = jobById(el.dataset.block); if (!j || j.at == null) return; still = !!j.done; start = j.at; end = j.at + (j.minutes || 15); }
   else return; // busy times: a tap opens them (see the click handler)
-  drag = { el, kind, id: el.dataset.block, resize, top0: el.parentElement.getBoundingClientRect().top, x0: e.clientX, y0: e.clientY, start, end, moved: false, col: el.parentElement, date: el.dataset.date, at: null };
+  drag = { el, kind, still, id: el.dataset.block, resize, top0: el.parentElement.getBoundingClientRect().top, x0: e.clientX, y0: e.clientY, start, end, moved: false, col: el.parentElement, date: el.dataset.date, at: null };
   el.setPointerCapture?.(e.pointerId);
 });
 document.addEventListener('pointermove', (e) => {
-  if (!drag) return;
+  if (!drag || drag.still) return;
   if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 6) return;
   if (!drag.moved) { drag.moved = true; drag.el.classList.add('dragging'); document.body.classList.add('board-dragging'); document.body.dataset.inking = '1'; }
   e.preventDefault();
