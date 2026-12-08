@@ -1317,6 +1317,7 @@ function calendarsSheet() {
 }
 
 // ---------- Settings ----------
+let appVersion = '…';
 function prefsSheet() {
   const s = state.settings;
   openSheet(`${sheetHead('Settings')}
@@ -1331,6 +1332,7 @@ function prefsSheet() {
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
       <div class="stack" style="gap:8px"><span class="field">Appearance</span>${seg('pref-theme', s.theme, [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}</div>
+      <p class="small muted">Version <span id="app-version">${appVersion}</span></p>
     </div>`);
 }
 
@@ -2027,5 +2029,18 @@ if (Cloud.isRedirect()) {
 refreshCalendars();
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // Look for a new version on start and whenever the app comes back on screen; reload once when it takes over.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.addEventListener('message', (e) => { if (e.data?.version) { appVersion = e.data.version.replace('chunker-', ''); const v = $('#app-version'); if (v) v.textContent = appVersion; } });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    navigator.serviceWorker.ready.then((r) => r.active?.postMessage('version'));
+  }).catch(() => {});
 }

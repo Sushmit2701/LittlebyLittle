@@ -1,5 +1,5 @@
 // Keeps the app working offline. Bump VERSION when files change so phones pick up the update.
-const VERSION = 'chunker-v16';
+const VERSION = 'chunker-v17';
 const FILES = [
   './', './index.html', './css/styles.css', './manifest.webmanifest',
   './js/app.js', './js/dates.js', './js/store.js', './js/parser.js', './js/ics.js', './js/cloud.js', './js/cloud-config.js', './js/sync-merge.js', './js/life.js', './js/pip.js', './js/progress.js', './js/calendar.js', './js/icsparse.js', './js/meter.js', './js/meter-view.js',
@@ -8,6 +8,10 @@ const FILES = [
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data === 'version' && e.source) e.source.postMessage({ version: VERSION });
 });
 
 self.addEventListener('activate', (e) => {
@@ -21,7 +25,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache: always ask the server (skips the browser's 10-minute copy), so a new version shows on the next open.
+    fetch(e.request, { cache: 'no-cache' })
       .then((res) => {
         const copy = res.clone();
         caches.open(VERSION).then((c) => c.put(e.request, copy));
