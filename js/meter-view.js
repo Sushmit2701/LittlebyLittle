@@ -99,7 +99,7 @@ function weekBars(w, today) {
     const x = i * slot + (slot - bw) / 2;
     const st = stack(x, bw, base, d.taskMin * k, d.habitMin * k);
     const future = d.date > today;
-    const tip = `${DAYS[i]} ${short(d.date)}: ${hrs(d.taskMin)} on tasks, ${hrs(d.habitMin)} on habits${d.blocksMissed ? `, ${d.blocksMissed} block(s) waiting` : ''}`;
+    const tip = `${DAYS[i]} ${short(d.date)}: ${hrs(d.taskMin)} on tasks, ${hrs(d.habitMin)} on habits${d.blocksMissed ? `, ${d.blocksMissed} block(s) waiting` : ''}${d.letGo ? `, ${d.letGo} moved or dropped` : ''}${d.habitsSkipped ? `, ${d.habitsSkipped} habit(s) skipped` : ''}`;
     return `<g class="mb-day${d.date === today ? ' is-today' : ''}${future ? ' is-future' : ''}" data-tip="${tip}" tabindex="0" role="img" aria-label="${tip}">
       <rect class="hit" x="${i * slot + 3}" y="4" width="${slot - 6}" height="${H - 4}" rx="12"/>
       ${st.svg}
@@ -158,6 +158,15 @@ function compare(now, prev, today) {
   return `${fmtMinutes(mine)} so far, against ${fmtMinutes(then)} by ${when.replace('this time ', '')}. Plenty of week left.`;
 }
 
+/** What was planned and didn't happen, said plainly (it lowers the score, nothing more). */
+function notDone(w) {
+  const parts = [];
+  const moved = w.letGo + w.blocksMissed + w.jobsMissed;
+  if (moved) parts.push(`${moved} ${moved === 1 ? 'thing' : 'things'} moved, dropped or not ticked`);
+  if (w.habitsSkipped) parts.push(`${w.habitsSkipped} ${w.habitsSkipped === 1 ? 'habit' : 'habits'} skipped`);
+  return parts.length ? `${parts.join(' and ')} so far: the meter counts ${moved + w.habitsSkipped === 1 ? 'it' : 'them'} as not done. ` : '';
+}
+
 /** The full meter, at the top of Progress. */
 export function meterSection({ state, today, nowMin }) {
   const tr = weekTrend(state, today, nowMin, 8);
@@ -182,10 +191,10 @@ export function meterSection({ state, today, nowMin }) {
       <div class="meter-text">
         <p class="eyebrow" id="meter-title">Productivity meter · this week</p>
         <p class="meter-line">${lv.line}</p>
-        <p class="meter-sub">${compare(w, prev, today)}${trendWord ? ` Over the last 3 weeks your meter is ${trendWord}.` : ''}</p>
+        <p class="meter-sub">${notDone(w)}${compare(w, prev, today)}${trendWord ? ` Over the last 3 weeks your meter is ${trendWord}.` : ''}</p>
         <div class="tiles">
           ${tile('clock', 'blue', hrs(w.focusMin), 'focused this week')}
-          ${tile('check', 'pink', w.blocksDone, w.blocksDone === 1 ? 'block done' : 'blocks done')}
+          ${tile('check', 'pink', w.blocksDone + w.jobsDone, w.blocksDone + w.jobsDone === 1 ? 'block or job done' : 'blocks and jobs done')}
           ${tile('leaf', 'green', w.habitsDone, w.habitsDone === 1 ? 'habit ticked' : 'habits ticked')}
           ${tile('flame', 'amber', streak, `${streak === 1 ? 'day' : 'days'} in a row`)}
         </div>
@@ -215,6 +224,6 @@ export function meterCard({ state, today, nowMin }) {
   const lv = level(w.score);
   return `<a class="card meter-mini" href="#progress" style="--tone:var(--${toneOf(lv.name)})" aria-label="Productivity meter: ${w.score ?? 'no score yet'}, ${lv.name}. See trends.">
     <div class="meter-gauge sm">${gauge(w.score, { size: 130, mini: true })}<div class="meter-num"><b>${w.score ?? '–'}</b></div></div>
-    <div class="mini-tx"><p class="eyebrow">This week</p><p class="meter-line"><span class="lv-dot"></span>${lv.name}</p><p class="small muted">${hrs(w.focusMin)} focused · ${w.blocksDone} ${w.blocksDone === 1 ? 'block' : 'blocks'} done</p>${dayDots(w, today)}</div>
+    <div class="mini-tx"><p class="eyebrow">This week</p><p class="meter-line"><span class="lv-dot"></span>${lv.name}</p><p class="small muted">${hrs(w.focusMin)} focused · ${w.blocksDone + w.jobsDone} done${w.letGo + w.blocksMissed + w.jobsMissed + w.habitsSkipped ? ` · ${w.letGo + w.blocksMissed + w.jobsMissed + w.habitsSkipped} not` : ''}</p>${dayDots(w, today)}</div>
   </a>`;
 }

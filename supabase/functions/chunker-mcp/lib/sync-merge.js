@@ -97,6 +97,8 @@ export function mergeRecord(kind, local, remote, localAt, remoteAt) {
     const ink = byId(base.ink, other.ink);
     if (todos.length) out.todos = todos;
     if (ink.length) out.ink = ink;
+    const letGo = byId(base.letGo, other.letGo); // things moved off or dropped on either device
+    if (letGo.length) out.letGo = letGo;
     return out;
   }
   if (kind === 'body') return { ...other, ...base };

@@ -1,11 +1,23 @@
 // The productivity meter: what you got done each day and week, and how the weeks are trending.
-// It counts what you did, kindly: a block you reschedule or drop never counts against you,
-// and a quiet week is just a quiet week.
+// It's honest about what you planned: a block you push off its day, drop or skip counts as not done
+// (gently: it only lowers the score, nothing is lost), and a quiet week is just a quiet week.
 import { addDays, weekStart, diffDays } from './dates.js';
 import { isScheduled } from './life.js';
 
 const isPastBlock = (b, today, nowMin) => b.date < today || (b.date === today && b.end <= nowMin);
 const len = (b) => Math.max(0, b.end - b.start);
+export const jobMin = (j) => j.minutes || (j.at != null && j.end != null ? j.end - j.at : 15);
+
+/**
+ * Remember something planned for day d that was moved to a later day, dropped or skipped,
+ * so the meter still sees it as planned and not done. Only for days up to today.
+ */
+export function noteLetGo(state, d, today, entry) {
+  if (!d || d > today || !(entry.min > 0)) return;
+  const v = (state.days ||= {})[d] ||= {};
+  const list = (v.letGo ||= []);
+  if (!list.some((x) => x.id === entry.id)) list.push({ id: entry.id, min: Math.round(entry.min), how: entry.how, name: entry.name || '' });
+}
 
 /** One day: minutes of task work done, minutes of habits done, and what was due. */
 export function dayStats(state, d, today, nowMin) {
@@ -13,27 +25,39 @@ export function dayStats(state, d, today, nowMin) {
   let blocksDone = 0;
   let missedMin = 0;
   let blocksMissed = 0;
+  let jobsDone = 0;
+  let jobsMissed = 0;
   for (const t of state.tasks) {
     for (const b of t.blocks || []) {
       if (b.done && (b.doneOn || b.date) === d) { taskMin += len(b); blocksDone++; }
       else if (!b.done && b.date === d && isPastBlock(b, today, nowMin)) { missedMin += len(b); blocksMissed++; }
     }
   }
+  for (const j of state.jobs || []) {
+    if (j.done && (j.doneOn || j.date) === d) { taskMin += jobMin(j); jobsDone++; }
+    // a job still open after its day counts as not done for that day (it carries on to today)
+    else if (!j.done && j.date === d && d < today) { missedMin += jobMin(j); jobsMissed++; }
+  }
+  const letGo = state.days?.[d]?.letGo || [];
+  for (const x of letGo) missedMin += x.min || 0;
   let habitMin = 0;
   let habitsDone = 0;
   let habitsDue = 0;
+  let habitsSkipped = 0;
   const past = d < today || d === today;
   for (const h of state.habits) {
     const done = !!h.log?.[d];
     const slot = h.placed?.[d];
-    const due = d >= (h.since || '0000') && !h.skips?.[d] && !slot?.skipped && (h.days?.length ? isScheduled(h, d) : !!slot);
+    const skipped = !!(h.skips?.[d] || slot?.skipped);
+    // a skip still counts as due (and not done): it was on the plan
+    const due = d >= (h.since || '0000') && (skipped || (h.days?.length ? isScheduled(h, d) : !!slot));
     if (done) { habitsDone++; habitMin += slot ? len(slot) : h.minutes || 0; }
-    // a habit only counts as due once its day is over (or it's done)
-    if (due && past && (done || d < today || (slot && slot.end <= nowMin))) habitsDue++;
+    // a habit only counts as due once its day is over (or it's done, or skipped)
+    if (due && past && (done || skipped || d < today || (slot && slot.end <= nowMin))) { habitsDue++; if (skipped && !done) habitsSkipped++; }
     else if (done && !due) habitsDue++; // an extra session counts as done, not as a miss
   }
   const v = state.days?.[d] || {};
-  return { date: d, taskMin, habitMin, focusMin: taskMin + habitMin, blocksDone, blocksMissed, missedMin, habitsDone, habitsDue, gym: !!v.gym, cal: v.cal };
+  return { date: d, taskMin, habitMin, focusMin: taskMin + habitMin, blocksDone, blocksMissed, missedMin, jobsDone, jobsMissed, letGo: letGo.length, habitsDone, habitsDue, habitsSkipped, gym: !!v.gym, cal: v.cal };
 }
 
 /**
@@ -48,7 +72,8 @@ export function weekStats(state, start, today, nowMin) {
   const w = {
     start, days,
     taskMin: sum('taskMin'), habitMin: sum('habitMin'), focusMin: sum('focusMin'), missedMin: sum('missedMin'),
-    blocksDone: sum('blocksDone'), blocksMissed: sum('blocksMissed'), habitsDone: sum('habitsDone'), habitsDue: sum('habitsDue'),
+    blocksDone: sum('blocksDone'), blocksMissed: sum('blocksMissed'), jobsDone: sum('jobsDone'), jobsMissed: sum('jobsMissed'), letGo: sum('letGo'),
+    habitsDone: sum('habitsDone'), habitsDue: sum('habitsDue'), habitsSkipped: sum('habitsSkipped'),
     gym: sum('gym'), calIn: days.filter((x) => x.cal === 'in').length, calLogged: days.filter((x) => x.cal).length,
   };
   const elapsed = Math.max(1, Math.min(7, diffDays(start, today) + 1)); // days of this week so far
@@ -75,7 +100,7 @@ export function weekTrend(state, today, nowMin, n = 8) {
 export function activeStreak(state, today, nowMin) {
   let n = 0;
   let d = today;
-  const has = (x) => { const s = dayStats(state, x, today, nowMin); return s.blocksDone + s.habitsDone > 0; };
+  const has = (x) => { const s = dayStats(state, x, today, nowMin); return s.blocksDone + s.jobsDone + s.habitsDone > 0; };
   if (has(today)) n++;
   d = addDays(today, -1);
   for (let i = 0; i < 365 && has(d); i++) { n++; d = addDays(d, -1); }

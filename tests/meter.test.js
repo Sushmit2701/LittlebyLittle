@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultState } from '../js/store.js';
-import { dayStats, weekStats, weekTrend, activeStreak, level } from '../js/meter.js';
+import { dayStats, weekStats, weekTrend, activeStreak, level, noteLetGo } from '../js/meter.js';
 
 const TODAY = '2026-12-09'; // Wednesday
 const NOW = 15 * 60;
@@ -41,10 +41,60 @@ test('the week score: task time, habits and check-ins', () => {
   assert.equal(level(w.score).name, 'On a roll');
 });
 
-test('rescheduling or dropping never counts against you', () => {
+test('moving a block off its day or dropping it counts as not done', () => {
   const s = state();
-  s.tasks[0].blocks = s.tasks[0].blocks.filter((b) => b.id !== 'a3');
-  assert.ok(weekStats(s, MON, TODAY, NOW).score > weekStats(state(), MON, TODAY, NOW).score);
+  const base = weekStats(s, MON, TODAY, NOW).score;
+  noteLetGo(s, '2026-12-08', TODAY, { id: 'x1', min: 60, how: 'moved', name: 'Audit' });
+  noteLetGo(s, '2026-12-08', TODAY, { id: 'x1', min: 60, how: 'moved', name: 'Audit' }); // once only
+  noteLetGo(s, '2026-12-11', TODAY, { id: 'x2', min: 60, how: 'moved' }); // a future day: just planning
+  const d = dayStats(s, '2026-12-08', TODAY, NOW);
+  assert.equal(d.missedMin, 90);
+  assert.equal(d.letGo, 1);
+  assert.equal(s.days['2026-12-11'], undefined);
+  assert.ok(weekStats(s, MON, TODAY, NOW).score < base);
+});
+
+test('a skipped habit counts as due and not done', () => {
+  const s = state();
+  s.habits[0].skips = { '2026-12-09': true }; // gym skipped today
+  const d = dayStats(s, TODAY, TODAY, NOW);
+  assert.equal(d.habitsDue, 1);
+  assert.equal(d.habitsDone, 0);
+  assert.equal(d.habitsSkipped, 1);
+});
+
+test('jobs count: done ones as done, open ones from past days as not done', () => {
+  const s = state();
+  s.jobs = [
+    { id: 'j1', text: 'Referral', date: TODAY, done: true, doneOn: TODAY },
+    { id: 'j2', text: 'Visa', date: '2026-12-08', minutes: 60 },
+    { id: 'j3', text: 'Later today', date: TODAY, minutes: 30 },
+  ];
+  const t = dayStats(s, TODAY, TODAY, NOW);
+  assert.equal(t.jobsDone, 1);
+  assert.equal(t.taskMin, 15);
+  assert.equal(t.missedMin, 0, 'an open job today is not missed yet');
+  const y = dayStats(s, '2026-12-08', TODAY, NOW);
+  assert.equal(y.jobsMissed, 1);
+  assert.equal(y.missedMin, 30 + 60);
+});
+
+test('a Monday with some done and some skipped or moved is not 100', () => {
+  const s = defaultState();
+  const mon = '2026-12-14';
+  s.tasks = [{ id: 'n', name: 'NROC', deadline: mon, totalMinutes: 30, blocks: [{ id: 'n1', date: mon, start: 720, end: 750, done: true, doneOn: mon, untimed: true }] }];
+  s.habits = [
+    { id: 'p', name: 'Physio', minutes: 20, days: [0, 1, 2, 3, 4, 5, 6], since: '2026-12-01', log: { [mon]: true }, placed: { [mon]: { start: 1065, end: 1085 } } },
+    { id: 'g', name: 'Gym', minutes: 60, days: [1, 3, 5], since: '2026-12-01', log: {}, skips: { [mon]: true }, placed: {} },
+    { id: 'm', name: 'Course', minutes: 45, days: [1, 3, 5, 6], since: '2026-12-01', log: {}, skips: { [mon]: true }, placed: {} },
+  ];
+  s.jobs = [{ id: 'j', text: 'Referral', date: mon, done: true, doneOn: mon }];
+  s.days = { [mon]: { cal: 'in' } };
+  noteLetGo(s, mon, mon, { id: 'nbm', min: 60, how: 'moved' });
+  noteLetGo(s, mon, mon, { id: 'pm', min: 100, how: 'moved' });
+  const w = weekStats(s, mon, mon, 23 * 60);
+  assert.ok(w.score < 65, `score ${w.score}`);
+  assert.notEqual(level(w.score).name, 'On a roll');
 });
 
 test('an empty week has no score rather than a bad one', () => {

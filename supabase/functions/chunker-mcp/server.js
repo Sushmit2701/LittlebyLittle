@@ -15,7 +15,7 @@ import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast, jobsFor, clashesOn,
 } from './lib/calendar.js';
 import { fetchCalendars as fetchCalendarsDefault } from './lib/fetch-calendars.js';
-import { weekTrend, activeStreak, level } from './lib/meter.js';
+import { weekTrend, activeStreak, level, noteLetGo } from './lib/meter.js';
 
 const SERVER = { name: 'daily-chunker', version: '2.1.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -428,10 +428,13 @@ async function callTool(name, args, env) {
         || (!from && visibleBlocks(t).find((x) => !x.done));
       const len = args.minutes ? blockLen(args.minutes, 'minutes') : b ? b.end - b.start : Math.min(t.maxBlock || 120, Math.max(taskLeft(t), t.minBlock || 30));
       if (!b) { b = { id: `${t.id}-${date}-${start}` }; t.blocks.push(b); }
+      // pushed off its day (today or earlier): the meter still counts it as planned there
+      const letGoDay = b.date && b.date <= today && date > b.date ? b.date : null;
+      if (letGoDay) noteLetGo(s, letGoDay, today, { id: b.id, min: b.end - b.start, how: 'moved', name: t.name });
       Object.assign(b, { date, start, end: Math.min(24 * 60, start + len), pinned: true });
       delete b.kept;
       refit();
-      await db.write(key, [taskRow(t)]);
+      await db.write(key, [taskRow(t), ...(letGoDay ? [dayRow(letGoDay, s.days[letGoDay])] : [])]);
       return `Pinned "${t.name}" to ${fmtDate(date, today)} ${hhmm(start)}–${hhmm(b.end)}. Rest of it: ${placements(t, today)}.`;
     }
     const h = m.h;
@@ -506,9 +509,10 @@ async function callTool(name, args, env) {
     if (!t) return noTask(args.task);
     const missed = visibleBlocks(t).filter((b) => !b.done && isPast(b, today, nowMin));
     if (!missed.length) return `Nothing missed for "${t.name}". Planned: ${placements(t, today)}.`;
+    for (const b of missed) noteLetGo(s, b.date, today, { id: b.id, min: b.end - b.start, how: 'moved', name: t.name });
     t.blocks = t.blocks.filter((b) => !missed.includes(b));
     refit();
-    await db.write(key, [taskRow(t)]);
+    await db.write(key, [taskRow(t), ...[...new Set(missed.map((b) => b.date))].map((d) => dayRow(d, s.days[d]))]);
     return `Rescheduled ${missed.length} missed block(s) of "${t.name}". Now planned: ${placements(t, today)}.${t.unplaced ? ` ${D.fmtMinutes(t.unplaced)} doesn't fit before the deadline: suggest a later deadline.` : ''}`;
   }
 

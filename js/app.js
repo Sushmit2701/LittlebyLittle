@@ -8,6 +8,7 @@ import * as Cloud from './cloud.js';
 import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, habitMark, gymStreak } from './life.js';
 import { renderProgress } from './progress.js';
 import { meterCard } from './meter-view.js';
+import { noteLetGo, jobMin } from './meter.js';
 import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hoursOf, hhmm, toMin, isPast,
   jobsFor, clashesOn,
@@ -596,6 +597,15 @@ function tidyDay(d) {
   if (!v) return;
   for (const k of Object.keys(v)) if (v[k] === undefined || v[k] === '' || (Array.isArray(v[k]) && !v[k].length) || v[k] === false) delete v[k];
   if (!Object.keys(v).length) delete state.days[d];
+}
+
+// What was planned and then pushed off its day, dropped or skipped still counts as planned on the meter.
+function letGoBlocks(t, blocks, how, onlyPast = false) {
+  for (const b of blocks) {
+    if (b.done || b.untimed) continue;
+    if (onlyPast && !(b.kept || isPast(b, today, nowMin()))) continue;
+    noteLetGo(state, b.date, today, { id: b.id, min: b.end - b.start, how, name: t.name });
+  }
 }
 
 // ----- little celebrations -----
@@ -1600,6 +1610,7 @@ const actions = {
   'job-tomorrow'() {
     const j = jobById(ui.editing.id);
     if (!j) return;
+    if (!j.done) noteLetGo(state, j.date < today ? j.date : today, today, { id: `job-${j.id}-${j.date}`, min: jobMin(j), how: 'moved', name: j.text });
     j.date = D.addDays(today, 1);
     reflowNow();
     closeSheet();
@@ -1630,6 +1641,7 @@ const actions = {
     const t = taskById(el.dataset.id);
     if (!t) return;
     const covered = (t.blocks || []).filter((b) => b.done || b.untimed);
+    letGoBlocks(t, (t.blocks || []).filter((b) => !covered.includes(b)), 'dropped', true);
     if (!covered.length) state.tasks = state.tasks.filter((x) => x !== t);
     else { t.blocks = covered; t.totalMinutes = covered.reduce((a, b) => a + b.end - b.start, 0); }
     reflowNow();
@@ -1656,7 +1668,12 @@ const actions = {
   'task-ask-delete'() { ui.confirmDelete = true; addSheet(); },
   'task-keep'() { ui.confirmDelete = false; addSheet(); },
   'task-delete'() {
-    if (ui.editing.mode === 'job') { state.jobs = state.jobs.filter((j) => j.id !== ui.editing.id); reflowNow(); closeSheet(); toast('Job deleted.'); return; }
+    if (ui.editing.mode === 'job') {
+      const j = jobById(ui.editing.id);
+      if (j && !j.done && j.date <= today && (j.date < today || (j.createdAt || today) < today)) noteLetGo(state, j.date, today, { id: `job-${j.id}-${j.date}`, min: jobMin(j), how: 'dropped', name: j.text });
+      state.jobs = state.jobs.filter((j) => j.id !== ui.editing.id); reflowNow(); closeSheet(); toast('Job deleted.'); return; }
+    const gone = taskById(ui.editing.id);
+    if (gone) letGoBlocks(gone, gone.blocks || [], 'dropped', true);
     state.tasks = state.tasks.filter((t) => t.id !== ui.editing.id);
     reflowNow();
     closeSheet();
@@ -1680,6 +1697,8 @@ const actions = {
     if (!t) return;
     const at = readTimeEdit();
     if (!at) return;
+    if (!b.done && at.date > b.date) letGoBlocks(t, [{ ...b }], 'moved');
+    else if (state.days[at.date]?.letGo) { state.days[at.date].letGo = state.days[at.date].letGo.filter((x) => x.id !== b.id); tidyDay(at.date); } // moved back
     Object.assign(b, at, { pinned: true });
     delete b.kept;
     const covered = (t.blocks || []).reduce((a, x) => a + x.end - x.start, 0);
@@ -1720,10 +1739,12 @@ const actions = {
     const { t, b } = findBlock(el.dataset.id);
     if (!t) return;
     t.blocks = t.blocks.filter((x) => x !== b);
+    const sameDay = () => visibleBlocks(t).some((x) => !x.done && x.date === b.date);
     const busy = { id: uid(), label: '', start: b.start, end: b.end, temp: t.id };
     (state.days[b.date] ||= {}).busy = [...(state.days[b.date].busy || []), busy];
     reflowNow();
     state.days[b.date].busy = state.days[b.date].busy.filter((x) => x !== busy);
+    if (!sameDay()) letGoBlocks(t, [b], 'moved');
     tidyDay(b.date);
     persist();
     closeSheet();
@@ -1756,6 +1777,7 @@ const actions = {
   'rv-later'(el) {
     const { t, b } = findBlock(el.dataset.id);
     if (!t) return;
+    letGoBlocks(t, [b], 'moved');
     t.blocks = t.blocks.filter((x) => x !== b);
     reflowNow();
     render();
@@ -1767,6 +1789,7 @@ const actions = {
     else {
       const { t, b } = findBlock(el.dataset.id);
       if (!t) return;
+      letGoBlocks(t, [b], 'dropped');
       t.blocks = t.blocks.filter((x) => x !== b);
       t.totalMinutes = Math.max(0, t.totalMinutes - (b.end - b.start)); // that time isn't needed after all
     }
