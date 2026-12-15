@@ -101,7 +101,25 @@ function tidyOld() {
     }
     state.settings.tidyV3 = true;
   }
+  // habits move to Check-in: no calendar slots, except the course (a work thing, it keeps its time)
+  if (!state.settings.habitsV4) {
+    for (const h of state.habits) {
+      if (h.id === 'meta-analysis-course') { h.timed = true; continue; }
+      delete h.timed;
+      h.placed = Object.fromEntries(Object.entries(h.placed || {}).filter(([d]) => h.log?.[d]));
+    }
+    // the Gym habit and the Gym check-in are one thing now
+    const g = gymHabitOf(state);
+    if (g) {
+      g.log ||= {};
+      for (const [d, v] of Object.entries(state.days)) if (v?.gym) g.log[d] = true;
+      for (const d of Object.keys(g.log)) if (g.log[d]) (state.days[d] ||= {}).gym = true;
+    }
+    state.settings.habitsV4 = true;
+  }
 }
+/** The habit that is your gym (named Gym), if there is one: ticking it is the gym check-in. */
+function gymHabitOf(st) { return st.habits.find((h) => /^gym\b/i.test(h.name.trim())); }
 
 // ---------- calendar events (rota, Google, iCloud links) ----------
 const calEvents = () => state.cal?.events || [];
@@ -756,11 +774,22 @@ async function makeHealthKey() {
 const DUMBBELL = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const LEAF = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14zM5 19l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+/** Habits ticked off in Check-in: the ones without a calendar time, due on d (or anytime ones). */
+const checkinHabits = (d) => state.habits.filter((h) => !h.timed && d >= (h.since || '0000') && (isAnytime(h) ? !h.placed?.[d] || h.log?.[d] : isScheduled(h, d) || h.log?.[d] || h.skips?.[d]));
 function checkins(d) {
   const v = state.days[d] || {};
   const max = state.settings.calMax || 1800;
+  const gymH = gymHabitOf(state);
+  const habits = checkinHabits(d);
+  const pill = (h) => {
+    const done = !!h.log?.[d];
+    const skipped = !done && !!h.skips?.[d];
+    const icon = h === gymH ? DUMBBELL : done ? CHECK : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="2.4"/></svg>';
+    return `<button class="pill hp ${done ? 'on' : ''} ${skipped ? 'skipped' : ''} ${isAnytime(h) ? 'anytime' : ''}" data-act="habit-tick" data-hold="habit-skip-toggle" data-id="${h.id}" data-date="${d}" aria-pressed="${done}" style="${tint(h.id)}" title="Tap when done · hold to skip today">${icon}<span>${esc(h.name)}${h === gymH && done ? ' ✓' : skipped ? ' · skipped' : ''}</span></button>`;
+  };
   return `<div class="checkins">
-    <button class="pill ${v.gym ? 'on' : ''}" data-act="gym-toggle" data-date="${d}" aria-pressed="${!!v.gym}" style="--c:var(--green)">${DUMBBELL}<span>${v.gym ? 'Gym ✓' : 'Gym'}</span></button>
+    ${habits.map(pill).join('')}
+    ${!gymH ? `<button class="pill ${v.gym ? 'on' : ''}" data-act="gym-toggle" data-date="${d}" aria-pressed="${!!v.gym}" style="--c:var(--green)">${DUMBBELL}<span>${v.gym ? 'Gym ✓' : 'Gym'}</span></button>` : ''}
     <button class="pill ${v.cal === 'in' ? 'on' : v.cal === 'over' ? 'over' : ''}" data-act="cal-cycle" data-date="${d}" style="--c:var(--amber)">${LEAF}<span>${v.cal === 'in' ? `Under ${max} ✓` : v.cal === 'over' ? 'Over, that’s okay' : `Under ${max}?`}</span></button>
   </div>`;
 }
@@ -897,7 +926,7 @@ function renderToday() {
       </div>
       <div class="col-side">
         <div class="o-jobs">${jobsCard(today)}</div>
-        <div class="o-check"><section class="card"><p class="eyebrow">Check-in</p>${checkins(today)}<p class="small muted">Gym ${g.thisWeek} of ${target} this week${g.weeks ? ` · ${g.weeks}-week streak` : ''}</p></section></div>
+        <div class="o-check"><section class="card"><div class="card-head"><p class="eyebrow">Check-in</p><a class="btn-text small" href="#progress">Habits →</a></div>${checkins(today)}<p class="small muted">Tap when done, hold to skip today · Gym ${g.thisWeek} of ${target} this week${g.weeks ? ` · ${g.weeks}-week streak` : ''}</p></section></div>
         <div class="o-meter">${meterCard({ state, today, nowMin: now })}</div>
         <div class="o-soon">${soonCard}</div>
       </div>
@@ -1358,7 +1387,8 @@ function habitSheet() {
       <div class="stack" style="gap:6px"><span class="small muted">When</span>
         ${seg('h-when', h.days.length ? 'days' : 'anytime', [['days', 'On set days'], ['anytime', 'Anytime, when I choose']])}
         ${h.days.length ? `<div class="days">${WEEK.map((d) => `<button type="button" class="chip" data-act="h-day" data-v="${d}" aria-pressed="${h.days.includes(d)}">${SHORT_DAY[d]}</button>`).join('')}</div>
-          <p class="small muted">It gets a slot on these days, around your rota. Drag it if you like.</p>`
+          ${seg('h-timed', h.timed ? 'yes' : 'no', [['no', 'Tick it in Check-in'], ['yes', 'Give it a time']])}
+          <p class="small muted">${h.timed ? 'It gets a slot on these days, around your rota. Drag it if you like.' : 'It shows in Check-in on these days. Tap it when it’s done; it doesn’t take calendar time.'}</p>`
           : '<p class="small muted">It won’t appear by itself. Add it to a day from the Week (＋ Add → A habit), and it still counts in Progress.</p>'}
       </div>
       <button class="btn btn-primary btn-block" type="submit">${h.isNew ? 'Add habit' : 'Save'}</button>
@@ -1372,12 +1402,13 @@ function saveHabit() {
   const data = {
     id: h.id, name: h.name.trim(), minutes: +h.minutes, days: [...h.days], log: existing?.log || {}, placed: existing?.placed || {},
     area: h.area || 'health', identity: existing?.identity || '', after: existing?.after || '', tiny: existing?.tiny || '',
-    since: existing?.since || today, tint: AREAS[h.area || 'health'].tint,
+    since: existing?.since || today, tint: AREAS[h.area || 'health'].tint, timed: !!h.timed || undefined,
   };
+  if (existing && existing.timed && !data.timed) data.placed = Object.fromEntries(Object.entries(data.placed).filter(([d]) => d < today || existing.log?.[d]));
   if (existing) Object.assign(existing, data); else state.habits.push(data);
   reflowNow();
   closeSheet();
-  toast(existing ? 'Saved.' : data.days.length ? 'Habit added. It gets a slot on its days.' : 'Habit added. Add it to a day whenever you like.');
+  toast(existing ? 'Saved.' : data.days.length ? (data.timed ? 'Habit added. It gets a slot on its days.' : 'Habit added. It’s in Check-in on its days.') : 'Habit added. Tick it in Check-in whenever you do it.');
 }
 
 // ---------- dictating a task ----------
@@ -1438,6 +1469,20 @@ function weekPoint(e) {
   const min = Math.round(((e.clientY - r.top) / ppm() + H0) / 15) * 15;
   return { col, date: col.dataset.date, min };
 }
+// Hold a check-in pill (half a second) to skip that habit today; a normal tap still ticks it.
+let hold = null;
+let held = false;
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('[data-hold]');
+  if (!el) return;
+  held = false;
+  clearTimeout(hold);
+  el.classList.add('holding');
+  hold = setTimeout(() => { held = true; el.classList.remove('holding'); navigator.vibrate?.(15); actions[el.dataset.hold]?.(el); }, 500);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) document.addEventListener(ev, () => { clearTimeout(hold); document.querySelectorAll('.holding').forEach((x) => x.classList.remove('holding')); }, true);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+document.addEventListener('click', (e) => { if (held && e.target.closest('[data-hold]')) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
 document.addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.wb[data-block]');
   if (!el || e.button > 0) return;
@@ -1802,7 +1847,8 @@ const actions = {
     const d = el.dataset.date || today;
     h.log = h.log || {};
     if (h.log[d]) delete h.log[d];
-    else { h.log[d] = true; pop(el, '👍'); toast(WARM[Math.floor(Math.random() * WARM.length)]); areaCheer(h, d); }
+    else { h.log[d] = true; if (h.skips?.[d]) delete h.skips[d]; pop(el, '👍'); toast(WARM[Math.floor(Math.random() * WARM.length)]); areaCheer(h, d); }
+    if (h === gymHabitOf(state)) { const v = day(d); if (h.log[d]) v.gym = true; else delete v.gym; tidyDay(d); }
     persist();
     if (!$('#sheet').hidden) closeSheet(); else render();
   },
@@ -1815,10 +1861,26 @@ const actions = {
     closeSheet();
     toast('Skipped. One miss never breaks a streak.');
   },
+  'habit-skip-toggle'(el) {
+    const h = habitBy(el.dataset.id);
+    const d = el.dataset.date || today;
+    if (!h) return;
+    if (h.skips?.[d]) { delete h.skips[d]; toast(`${h.name}: back on for today.`); }
+    else {
+      h.skips = { ...(h.skips || {}), [d]: true };
+      if (h.log?.[d]) delete h.log[d];
+      if (h === gymHabitOf(state)) { const v = day(d); delete v.gym; tidyDay(d); }
+      toast(`${h.name}: skipped today. One miss never breaks a streak.`);
+    }
+    persist();
+    render();
+  },
   'gym-toggle'(el) {
     const d = el.dataset.date || today;
     const v = day(d);
     v.gym = !v.gym;
+    const gh = gymHabitOf(state);
+    if (gh) { gh.log ||= {}; if (v.gym) gh.log[d] = true; else delete gh.log[d]; }
     tidyDay(d);
     persist();
     if (v.gym) {
@@ -1881,6 +1943,7 @@ const actions = {
   'new-habit'() { ui.editing = { id: uid(), isNew: true, name: '', minutes: 30, area: 'health', days: [] }; habitSheet(); },
   'open-habit'(el) { const h = habitBy(el.dataset.id); ui.editing = { ...h, days: [...h.days] }; habitSheet(); },
   'h-area'(el) { ui.editing.area = el.dataset.v; habitSheet(); },
+  'h-timed'(el) { ui.editing.timed = el.dataset.v === 'yes'; habitSheet(); },
   'h-when'(el) { ui.editing.days = el.dataset.v === 'anytime' ? [] : [1, 3, 5]; habitSheet(); },
   'h-day'(el) { const d = +el.dataset.v; const days = ui.editing.days; ui.editing.days = days.includes(d) ? days.filter((x) => x !== d) : [...days, d]; habitSheet(); },
   'delete-habit'() { state.habits = state.habits.filter((h) => h.id !== ui.editing.id); reflowNow(); closeSheet(); toast('Habit removed.'); },

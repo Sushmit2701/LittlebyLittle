@@ -142,6 +142,9 @@ function describeDay(ctx, date) {
     const tight = s.tasks.filter((t) => t.unplaced > 0 && t.deadline <= D.addDays(today, 1));
     if (tight.length) lines.push(`Doesn't fit before its deadline (offer: make it a job, push the deadline, or drop):\n${tight.map((t) => `- ${t.name}: ${D.fmtMinutes(t.unplaced)} doesn't fit, due ${D.fmtDay(t.deadline, today)}`).join('\n')}`);
   }
+  const wd = D.fromStr(date).getDay();
+  const check = s.habits.filter((h) => !h.timed && !isAnytime(h) && h.days.includes(wd) && date >= (h.since || '0000'));
+  if (check.length) lines.push(`Check-in habits (no time slot; the user ticks them whenever they're done, hold to skip):\n${check.map((h) => `- ${h.log?.[date] ? '✓ ' : h.skips?.[date] ? 'skipped: ' : ''}${h.name}`).join('\n')}`);
   const any = s.habits.filter(isAnytime);
   if (any.length) lines.push(`Anytime habits (placed only when the user asks, with move_block):\n${any.map((h) => { const a = anytimeStats(h, today); return `- ${h.name} (${h.minutes} min${a.last ? `, last done ${a.daysSince === 0 ? 'today' : `${a.daysSince} day(s) ago`}` : ', not done yet'})`; }).join('\n')}`);
   const target = s.settings.gymTarget || 3;
@@ -495,12 +498,14 @@ async function callTool(name, args, env) {
       } else {
         const h = m.h;
         h.log = { ...(h.log || {}), [date]: true };
+        if (h.skips?.[date]) { h.skips = { ...h.skips }; delete h.skips[date]; }
         rows.set(`habit:${h.id}`, h);
+        if (/^gym\b/i.test(h.name.trim())) { s.days[date] = { ...(s.days[date] || {}), gym: true }; rows.set(`day:${date}`, s.days[date]); }
         hit.push(h.name);
       }
     }
     refit();
-    if (rows.size) await db.write(key, [...rows.entries()].map(([k, x]) => (k.startsWith('task') ? taskRow(x) : k.startsWith('job') ? jobRow(x) : habitRow(x))));
+    if (rows.size) await db.write(key, [...rows.entries()].map(([k, x]) => (k.startsWith('task') ? taskRow(x) : k.startsWith('job') ? jobRow(x) : k.startsWith('day') ? dayRow(k.slice(4), x) : habitRow(x))));
     return `${hit.length ? `Ticked: ${hit.join('; ')}.` : 'Nothing ticked.'}${miss.length ? ` Couldn't find: ${miss.join('; ')} (call get_day to see the names).` : ''}`;
   }
 
@@ -522,7 +527,12 @@ async function callTool(name, args, env) {
     const done = [];
     if (args.gym != null || args.calories_under != null) {
       const v = { ...(s.days[date] || {}) };
-      if (args.gym != null) { if (args.gym) v.gym = true; else delete v.gym; done.push(args.gym ? 'gym ✓' : 'gym removed'); }
+      if (args.gym != null) {
+        if (args.gym) v.gym = true; else delete v.gym;
+        done.push(args.gym ? 'gym ✓' : 'gym removed');
+        const gh = s.habits.find((h) => /^gym\b/i.test(h.name.trim())); // the Gym habit and the gym check-in are one thing
+        if (gh) { gh.log = { ...(gh.log || {}) }; if (args.gym) gh.log[date] = true; else delete gh.log[date]; rows.push(habitRow(gh)); }
+      }
       if (args.calories_under != null) { v.cal = args.calories_under ? 'in' : 'over'; done.push(args.calories_under ? `stayed under ${s.settings.calMax || 1800}` : 'calories over (one day never breaks the run)'); }
       rows.push(dayRow(date, v));
       s.days[date] = v;

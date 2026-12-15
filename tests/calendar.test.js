@@ -143,10 +143,10 @@ test('a task too big for the time left is reported, not crammed', () => {
   assert.ok(s.tasks[0].unplaced > 0);
 });
 
-test('set-day habits get a slot on their days; anytime habits only when added', () => {
+test('set-day habits that want a time get a slot on their days; anytime habits only when added', () => {
   const s = defaultState();
   s.habits = [
-    { id: 'gym', name: 'Gym', days: [1, 3, 5], minutes: 60, log: {}, since: '2026-12-01' },
+    { id: 'gym', name: 'Gym', days: [1, 3, 5], minutes: 60, log: {}, since: '2026-12-01', timed: true },
     { id: 'meta', name: 'Meta-analysis course', days: [], minutes: 30, log: {}, since: '2026-12-01' },
   ];
   reflow(s, MON, 7 * 60, events);
@@ -155,6 +155,15 @@ test('set-day habits get a slot on their days; anytime habits only when added', 
   assert.deepEqual(s.habits[1].placed, {});
   const items = itemsOn(s, MON, events).map((i) => i.kind);
   assert.ok(items.includes('event') && items.includes('habit'));
+});
+
+test('habits ticked in Check-in take no calendar time', () => {
+  const s = defaultState();
+  s.habits = [{ id: 'p', name: 'Physio', days: [0, 1, 2, 3, 4, 5, 6], minutes: 20, log: {}, since: '2026-12-01' }];
+  reflow(s, MON, 7 * 60, events);
+  assert.deepEqual(s.habits[0].placed, {});
+  assert.deepEqual(s.habits[0].missing, []);
+  assert.ok(!itemsOn(s, MON, events).some((i) => i.kind === 'habit'));
 });
 
 test('old tasks keep their done work', () => {
@@ -209,7 +218,7 @@ test('jobs: carried over until ticked; a timed job takes its time on the calenda
 test('a pinned block on a shift is flagged; a habit with no room is listed, not dropped silently', () => {
   const s = defaultState();
   s.habits.push({ id: 'c', name: 'Course', minutes: 60, days: [], log: {}, placed: { [MON]: { start: 630, end: 690, pinned: true } } });
-  s.habits.push({ id: 'g', name: 'Gym', minutes: 60, days: [1], log: {}, placed: {}, since: '2026-11-01' });
+  s.habits.push({ id: 'g', name: 'Gym', minutes: 60, days: [1], log: {}, placed: {}, since: '2026-11-01', timed: true });
   const ev = [{ date: MON, start: 480, end: 1380, title: 'Long day', allDay: false }];
   reflow(s, MON, 7 * 60, ev);
   assert.deepEqual(clashesOn(s, MON, ev).map((c) => c.item.label), ['Course']);

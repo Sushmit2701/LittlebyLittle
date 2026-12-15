@@ -78,7 +78,7 @@ test('reads the day with the rota, and places around shifts', async () => {
     const day = (await tool(db, 'get_day')).content[0].text;
     assert.match(day, /today \(Monday 7 December\), time now 06:45/);
     assert.match(day, /08:00–17:00 Theatre \(rota/);
-    assert.match(day, /Gym \(habit\)/);
+    assert.match(day, /Check-in habits[^]*- Gym/);
     assert.match(day, /Shoulder audit: due Wed 9 Dec/);
     const blk = day.match(/(\d\d:\d\d)–(\d\d:\d\d) Shoulder audit/);
     assert.ok(blk && blk[1] >= '17:30', 'task goes after the shift, with a gap');

@@ -1,4 +1,4 @@
-// The calendar engine: places your tasks (and set-day habits) into free time around your rota,
+// The calendar engine: places your tasks (and habits that want a time) into free time around your rota,
 // Reclaim-style. Pure functions over the app state, so they can be tested in Node and reused by
 // the Claude connector.
 //
@@ -155,9 +155,10 @@ export function reflow(state, today, nowMin, events = []) {
     h._before = before;
   }
 
-  // 2. set-day habits get a slot on each of their days for the next two weeks
+  // 2. set-day habits that want a time ("Give it a time") get a slot on each of their days for the next
+  //    two weeks. The rest are ticked off in Check-in whenever they get done, without taking calendar time.
   for (const h of state.habits) {
-    if (!h.days?.length) continue;
+    if (!h.days?.length || !h.timed) continue;
     for (let i = 0; i < 14; i++) {
       const d = addDays(today, i);
       if (!h.days.includes(weekday(d)) || h.placed[d] || h.log?.[d] || h.skips?.[d] || d < (h.since || '0000')) continue;

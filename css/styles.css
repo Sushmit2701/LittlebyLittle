@@ -995,3 +995,11 @@ div.field .seg { justify-self: start; }
 .te-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 8px; align-items: center; }
 .te-row .input { min-height: 44px; padding: 8px 10px; }
 @media (max-width: 520px) { .te-row { grid-template-columns: 1fr 1fr; } }
+
+/* habits in Check-in: tap to tick, hold to skip */
+.pill.hp { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; transition: transform .15s; }
+.pill.hp svg { width: 16px; height: 16px; }
+.pill.hp.skipped { background: var(--well); box-shadow: var(--inset-sm); color: var(--muted); font-weight: 600; }
+.pill.hp.skipped span { text-decoration: line-through; text-decoration-thickness: 1px; }
+.pill.hp.anytime:not(.on) { opacity: .8; }
+.pill.holding { transform: scale(.94); }
