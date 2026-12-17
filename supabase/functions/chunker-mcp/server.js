@@ -566,10 +566,11 @@ async function callTool(name, args, env) {
       `Gym: ${g.thisWeek} of ${target} this week; ${g.weeks}-week streak.`,
       `Calories: ${calStreak(s, today)}-day run under ${s.settings.calMax || 1800}.`,
       kg ? `Weight (30 days): ${kg.min}–${kg.max} kg, latest ${kg.latest.v} kg.` : 'No weigh-ins in the last 30 days.',
+      (() => { const st = Array.from({ length: 7 }, (_, i) => s.body?.[D.addDays(today, -i)]?.steps).filter((n) => typeof n === 'number'); return st.length ? `Steps (from Apple Health): ${Math.round(st.reduce((a, b) => a + b, 0) / st.length)} a day on average over the last 7 days.` : ''; })(),
       s.habits.length ? `Habits (streaks never break on one missed day):\n${s.habits.map((h) => `- ${h.name} (${AREAS[h.area]?.label}): ${habitStreak(h, today)} days`).join('\n')}` : 'No habits yet.',
       `Identity votes this month: ${Object.entries(v).filter(([, n]) => n).map(([a, n]) => `${AREAS[a].label} ${n}`).join(', ') || 'none yet'}.`,
       `Open tasks:\n${openTasks(s).map(taskSummary(ctx)).join('\n') || 'none'}`,
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
 
   throw new Error(`Unknown tool: ${name}`);

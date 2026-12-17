@@ -722,10 +722,10 @@ function healthSheet(key) {
   }
   const copy = (label, value) => `<div class="copy-row"><span class="small muted">${label}</span><code>${esc(value)}</code><button class="btn btn-sm" data-act="copy" data-v="${esc(value)}">Copy</button></div>`;
   const link = key ? `${c.url}/functions/v1/chunker-health?key=${key}` : '';
-  const describe = key ? `Find my most recent Weight sample in Health (in kilograms) and my most recent Body Fat Percentage sample. Then get the contents of this URL with the two numbers added on the end, like this: ${link}&kg=WEIGHT&fat=BODYFAT . Show me the result.` : '';
+  const describe = key ? `Find my most recent Weight sample in Health (in kilograms) and my most recent Body Fat Percentage sample, and add up all my Steps samples from today. Then get the contents of this URL with the three numbers added on the end, like this: ${link}&kg=WEIGHT&fat=BODYFAT&steps=STEPS . Show me the result.` : '';
   openSheet(`${sheetHead('Apple Health')}
     <div class="stack health-steps">
-      <p>A small Apple Shortcut on your iPhone reads your latest weight and body fat from Health and sends them here. They show up in Progress on all your devices. About 5 minutes, once.</p>
+      <p>A small Apple Shortcut on your iPhone reads your latest weight, body fat and today’s steps from Health and sends them here. They show up in Progress on all your devices. About 5 minutes, once.</p>
       ${key ? `<div class="note"><p><b>Your Health link</b> has a private key in it and is shown only now, so do the steps below before closing this. Making a new one stops the old one working.</p></div>
         ${copy('Health link', link)}` : `${linkState('health', 'health-key', 'Health link')}
         ${links?.health ? '<p class="small muted">The link is shown only once, when it’s made. If your Shortcut isn’t set up yet, just make a new one: nothing else uses it.</p>' : ''}`}
@@ -736,7 +736,7 @@ function healthSheet(key) {
       </ol>
       ${copy('Description', describe)}
       <ol class="steps" start="3">
-        <li>Check what it built. It should be: <i>Find Health Samples</i> (Weight, latest first, limit 1) → <i>Find Health Samples</i> (Body Fat Percentage, the same) → <i>Text</i> or <i>URL</i> (your link, then <i>&amp;kg=</i> the weight and <i>&amp;fat=</i> the body fat) → <i>Get Contents of URL</i> → <i>Show Result</i>.</li>
+        <li>Check what it built. It should be: <i>Find Health Samples</i> (Weight, latest first, limit 1) → <i>Find Health Samples</i> (Body Fat Percentage, the same) → <i>Find Health Samples</i> (Steps, Start Date is Today, no limit) → <i>Calculate Statistics</i> (Sum) → <i>Text</i> (your link, then <i>&amp;kg=</i>, <i>&amp;fat=</i> and <i>&amp;steps=</i> with the numbers) → <i>Get Contents of URL</i> → <i>Show Content</i>.</li>
         <li>Tap ▶ to run it once and allow Health access. It should say <i>“Saved to Daily Chunker: 73.2 kg…”</i>.</li>
       </ol>
       <p class="eyebrow">If it builds something odd, do it by hand</p>
@@ -744,14 +744,16 @@ function healthSheet(key) {
         <li>In the new shortcut, tap <b>Edit</b> (or skip the description box) and remove what it made.</li>
         <li>Add <b>Find Health Samples</b>: Type <i>Weight</i>, Sort by <i>Start Date</i>, <i>Latest First</i>, Limit <i>1</i>.</li>
         <li>Add <b>Find Health Samples</b> again for <i>Body Fat Percentage</i>, with the same settings.</li>
-        <li>Add <b>Text</b>: paste your Health link, then type <i>&amp;kg=</i> and insert the first <i>Health Samples</i>, then type <i>&amp;fat=</i> and insert the second <i>Health Samples</i>.</li>
-        <li>Add <b>Get Contents of URL</b> with the <i>Text</i>, then <b>Show Result</b>. Run it once.</li>
+        <li>Steps: add <b>Find Health Samples</b> with Type <i>Steps</i>, a filter <i>Start Date is Today</i>, and <b>no</b> limit. Then add <b>Calculate Statistics</b> → <i>Sum</i> of those Health Samples. (Health stores steps in many small pieces; the sum is the day’s total.)</li>
+        <li>Add <b>Text</b>: paste your Health link, then type <i>&amp;kg=</i> and insert the Weight samples, <i>&amp;fat=</i> and the Body Fat samples, <i>&amp;steps=</i> and the <i>Statistics</i> result. No spaces. Tip: tap a bubble → <i>Value</i> so just the number goes in, and use <i>Select Variable</i> → tap the action to pick the right one.</li>
+        <li>Add <b>Get Contents of URL</b> (it uses the Text; leave the method as GET), then <b>Show Content</b>. Run it once.</li>
       </ol>
       <p class="eyebrow">Make it run every morning</p>
       <ol class="steps">
-        <li>Shortcuts → <b>Automation</b> → <b>＋</b> → <i>Time of Day</i>, 8:00, <i>Daily</i> → <i>Run Immediately</i> → choose your shortcut.</li>
+        <li>Shortcuts → <b>Automation</b> → <b>＋</b> → <i>Time of Day</i>, 21:30, <i>Daily</i> → <i>Run Immediately</i> → choose your shortcut. Late evening catches the whole day’s steps; your weight is still the latest one.</li>
+        <li>Want it earlier too? Add a second automation (say 8:00). Each run updates today’s steps with the newer total.</li>
       </ol>
-      <p class="small muted">No body fat in Health? It still works with just the weight. The link can only add weight and body fat to your planner, nothing else.</p>` : ''}
+      <p class="small muted">Any of the three can be missing; it saves whatever comes through. The link can only add weight, body fat and steps to your planner, nothing else.</p>` : ''}
     </div>`);
 }
 // ----- Claude connector: talk to Claude, and it plans your day here -----
@@ -1402,7 +1404,7 @@ function prefsSheet() {
         <label class="field">Gym sessions a week<select class="input" id="p-gym" data-pref="gymTarget">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.gymTarget || 3) === n ? 'selected' : ''}>${n} or more</option>`).join('')}</select></label>
       </div>
       <div class="stack" style="gap:8px"><span class="field">Plan with Claude</span><button class="btn btn-sm" data-act="claude-setup" style="justify-self:start">${links?.claude ? '✓ Connected · ' : ''}Talk to Claude, and it updates your week here</button></div>
-      <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">${links?.health ? '✓ Connected · ' : ''}Weight and body fat from Apple Health</button></div>
+      <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">${links?.health ? '✓ Connected · ' : ''}Weight, body fat and steps from Apple Health</button></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
       <div class="stack" style="gap:8px"><span class="field">Appearance</span>${seg('pref-theme', s.theme, [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}</div>

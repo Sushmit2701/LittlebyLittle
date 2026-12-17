@@ -1005,3 +1005,9 @@ div.field .seg { justify-self: start; }
 .pill.holding { transform: scale(.94); }
 .note-ok::before { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 22%, transparent); }
 .link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+/* steps from Apple Health */
+.steps-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 90px; align-items: end; }
+.steps-bars span { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; font-size: .72rem; font-weight: 700; color: var(--muted); }
+.steps-bars i { align-self: end; display: block; border-radius: 6px 6px 3px 3px; background: color-mix(in srgb, var(--c) 55%, transparent); }
+.steps-bars .is-today i { background: var(--c); }

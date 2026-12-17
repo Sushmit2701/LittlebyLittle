@@ -5,6 +5,23 @@ import {
   bodySeries, range, consistency, campFor, CAMPS, votes,
 } from './life.js';
 import { pipScene } from './pip.js';
+
+/** Steps from Apple Health: the last 7 days as small bars, with the daily average. Hidden until steps arrive. */
+function stepsCard(state, today) {
+  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((d) => ({ d, n: state.body?.[d]?.steps }));
+  const known = days.filter((x) => typeof x.n === 'number');
+  if (!known.length) return '';
+  const avg = Math.round(known.reduce((a, x) => a + x.n, 0) / known.length);
+  const max = Math.max(1000, ...known.map((x) => x.n));
+  const last = known[known.length - 1];
+  const fmt = (n) => n.toLocaleString('en-GB');
+  return `<section class="card system" style="--c:var(--green)">
+    <p class="eyebrow">Steps · 7-day average</p>
+    <p class="big-num">${fmt(avg)}<small> a day</small></p>
+    <div class="steps-bars" aria-hidden="true">${days.map((x) => `<span class="${x.d === today ? 'is-today' : ''}" title="${fmtDay(x.d, today)}: ${typeof x.n === 'number' ? fmt(x.n) : 'no data'}"><i style="height:${typeof x.n === 'number' ? Math.max(4, Math.round((100 * x.n) / max)) : 0}%"></i>${'MTWTFSS'[(fromStr(x.d).getDay() + 6) % 7]}</span>`).join('')}</div>
+    <p class="small muted">${last.d === today ? 'Today so far' : fmtDay(last.d, today)}: ${fmt(last.n)} steps. From Apple Health.</p>
+  </section>`;
+}
 import { meterSection } from './meter-view.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -181,6 +198,7 @@ export function renderProgress({ state, today, esc, tint, nowMin = 0 }) {
           : '<p class="muted">No weigh-ins yet. Add one, or connect Apple Health and it fills in by itself.</p>'}
         <div class="row"><button class="btn btn-sm" data-act="log-body">Add weight</button><button class="btn-text" data-act="health-setup">Apple Health</button></div>
       </section>
+      ${stepsCard(state, today)}
     </div>
 
     ${vTotal ? `<section class="card votes">

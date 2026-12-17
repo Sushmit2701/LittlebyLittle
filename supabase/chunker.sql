@@ -192,3 +192,6 @@ begin
 end $$;
 revoke all on function public.chunker_link_status() from public, anon;
 grant execute on function public.chunker_link_status() to authenticated;
+
+-- Apple Health can also send steps (the day's total); see supabase/functions/chunker-health.
+-- chunker_log_body(p_key, p_kg, p_fat, p_date, p_steps): applied as migration "chunker_log_body_steps".
