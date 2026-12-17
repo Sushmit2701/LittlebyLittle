@@ -720,27 +720,38 @@ function healthSheet(key) {
       <div class="note note-warm"><p>Sign in to sync first (Settings → Sync across devices). The Shortcut sends your numbers to your own sync account.</p></div>`);
     return;
   }
-  const url = `${c.url}/rest/v1/rpc/chunker_log_body`;
   const copy = (label, value) => `<div class="copy-row"><span class="small muted">${label}</span><code>${esc(value)}</code><button class="btn btn-sm" data-act="copy" data-v="${esc(value)}">Copy</button></div>`;
+  const link = key ? `${c.url}/functions/v1/chunker-health?key=${key}` : '';
+  const describe = key ? `Find my most recent Weight sample in Health (in kilograms) and my most recent Body Fat Percentage sample. Then get the contents of this URL with the two numbers added on the end, like this: ${link}&kg=WEIGHT&fat=BODYFAT . Show me the result.` : '';
   openSheet(`${sheetHead('Apple Health')}
     <div class="stack health-steps">
-      <p>A small Apple Shortcut reads your latest weight and body fat from Health each morning and sends them here. It takes about 5 minutes to set up once, on your iPhone.</p>
-      ${key ? `<div class="note"><p><b>Your Health key</b> is below. It’s shown once, so copy it into the Shortcut now. Making a new key stops the old one working.</p></div>
-        ${copy('Health key', key)}` : linkState('health', 'health-key', 'Health key')}
+      <p>A small Apple Shortcut on your iPhone reads your latest weight and body fat from Health and sends them here. They show up in Progress on all your devices. About 5 minutes, once.</p>
+      ${key ? `<div class="note"><p><b>Your Health link</b> has a private key in it and is shown only now, so do the steps below before closing this. Making a new one stops the old one working.</p></div>
+        ${copy('Health link', link)}` : `${linkState('health', 'health-key', 'Health link')}
+        ${links?.health ? '<p class="small muted">The link is shown only once, when it’s made. If your Shortcut isn’t set up yet, just make a new one: nothing else uses it.</p>' : ''}`}
+      ${key ? `<p class="eyebrow">The easy way (iOS 27)</p>
       <ol class="steps">
-        <li>Open <b>Shortcuts</b> → <b>+</b>, and name it <i>Chunker Health</i>.</li>
-        <li>Add <b>Find Health Samples</b>: Type <i>Weight</i>, Sort by <i>Start Date</i>, <i>Latest First</i>, Limit <i>1</i>.</li>
-        <li>Add <b>Get Details of Health Sample</b> → <i>Value</i>.</li>
-        <li>Add another <b>Find Health Samples</b> for <i>Body Fat Percentage</i> (same settings), then <b>Get Details of Health Sample</b> → <i>Value</i>.</li>
-        <li>Add <b>Get Contents of URL</b>, set the URL below, Method <i>POST</i>, then:
-          <ul><li>Headers: <i>apikey</i> = the key below, and <i>Content-Type</i> = <i>application/json</i>.</li>
-          <li>Request Body: <i>JSON</i>, with <i>p_key</i> (Text) = your Health key, <i>p_kg</i> (Text) = the weight Value, <i>p_fat</i> (Text) = the body fat Value.</li></ul></li>
-        <li>Run it once and allow Health access. Your weight shows up in Progress within a minute.</li>
-        <li>Make it automatic: <b>Automation</b> → <b>+</b> → <i>Time of Day</i>, 8:00, Daily → <i>Run Immediately</i> → choose <i>Chunker Health</i>.</li>
+        <li>Open <b>Shortcuts</b> → <b>＋</b> → <b>Describe a Shortcut</b>.</li>
+        <li>Copy this description and paste it in (your link is already inside it):</li>
       </ol>
-      ${copy('URL', url)}
-      ${copy('apikey', c.anonKey)}
-      <p class="small muted">The apikey is the app’s public key, the same one built into the app. Your Health key is the private part: it only lets something add weight and body fat to your account, nothing else.</p>
+      ${copy('Description', describe)}
+      <ol class="steps" start="3">
+        <li>Check what it built. It should be: <i>Find Health Samples</i> (Weight, latest first, limit 1) → <i>Find Health Samples</i> (Body Fat Percentage, the same) → <i>Text</i> or <i>URL</i> (your link, then <i>&amp;kg=</i> the weight and <i>&amp;fat=</i> the body fat) → <i>Get Contents of URL</i> → <i>Show Result</i>.</li>
+        <li>Tap ▶ to run it once and allow Health access. It should say <i>“Saved to Daily Chunker: 73.2 kg…”</i>.</li>
+      </ol>
+      <p class="eyebrow">If it builds something odd, do it by hand</p>
+      <ol class="steps">
+        <li>In the new shortcut, tap <b>Edit</b> (or skip the description box) and remove what it made.</li>
+        <li>Add <b>Find Health Samples</b>: Type <i>Weight</i>, Sort by <i>Start Date</i>, <i>Latest First</i>, Limit <i>1</i>.</li>
+        <li>Add <b>Find Health Samples</b> again for <i>Body Fat Percentage</i>, with the same settings.</li>
+        <li>Add <b>Text</b>: paste your Health link, then type <i>&amp;kg=</i> and insert the first <i>Health Samples</i>, then type <i>&amp;fat=</i> and insert the second <i>Health Samples</i>.</li>
+        <li>Add <b>Get Contents of URL</b> with the <i>Text</i>, then <b>Show Result</b>. Run it once.</li>
+      </ol>
+      <p class="eyebrow">Make it run every morning</p>
+      <ol class="steps">
+        <li>Shortcuts → <b>Automation</b> → <b>＋</b> → <i>Time of Day</i>, 8:00, <i>Daily</i> → <i>Run Immediately</i> → choose your shortcut.</li>
+      </ol>
+      <p class="small muted">No body fat in Health? It still works with just the weight. The link can only add weight and body fat to your planner, nothing else.</p>` : ''}
     </div>`);
 }
 // ----- Claude connector: talk to Claude, and it plans your day here -----
