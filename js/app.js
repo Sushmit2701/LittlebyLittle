@@ -690,6 +690,26 @@ function saveBody(form) {
   toast('Saved.');
 }
 
+// ----- which links this account already has (Claude, Apple Health): the same on every device -----
+let links = null; // { claude: date | null, health: date | null }, from the server
+async function loadLinks(redraw) {
+  if (!Cloud.getStatus().signedIn) return;
+  try { links = await Cloud.rpc('chunker_link_status', {}); } catch { return; }
+  redraw?.();
+}
+const since = (at) => { const d = new Date(at); return `${d.getDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getMonth()]}`; };
+/** "Connected" with a careful way to replace the link (a new one stops the old one working). */
+function linkState(kind, act, what) {
+  const at = links?.[kind];
+  if (links === null) return `<p class="small muted">Checking your account…</p>`;
+  if (!at) return `<button class="btn btn-primary" data-act="${act}">Make my ${what}</button>`;
+  return `<div class="note note-ok"><p><b>✓ Connected</b> since ${since(at)}. It’s on your account, so it works whichever device you use. Nothing to do here.</p></div>
+    ${ui.confirmLink === kind
+      ? `<div class="note note-warm"><p>A new ${what} stops the current one working until you paste the new one in. Only do this if you lost it or think someone else has it.</p></div>
+        <div class="link-row"><button class="btn btn-sm" data-act="${act}">Yes, make a new one</button><button class="btn-text small" data-act="link-keep">Keep the current one</button></div>`
+      : `<button class="btn-text small" data-act="link-new" data-k="${kind}">Lost the link? Make a new one</button>`}`;
+}
+
 // ----- Apple Health, through an Apple Shortcut -----
 function healthSheet(key) {
   const st = Cloud.getStatus();
@@ -706,7 +726,7 @@ function healthSheet(key) {
     <div class="stack health-steps">
       <p>A small Apple Shortcut reads your latest weight and body fat from Health each morning and sends them here. It takes about 5 minutes to set up once, on your iPhone.</p>
       ${key ? `<div class="note"><p><b>Your Health key</b> is below. It’s shown once, so copy it into the Shortcut now. Making a new key stops the old one working.</p></div>
-        ${copy('Health key', key)}` : `<button class="btn btn-primary" data-act="health-key">Make my Health key</button>`}
+        ${copy('Health key', key)}` : linkState('health', 'health-key', 'Health key')}
       <ol class="steps">
         <li>Open <b>Shortcuts</b> → <b>+</b>, and name it <i>Chunker Health</i>.</li>
         <li>Add <b>Find Health Samples</b>: Type <i>Weight</i>, Sort by <i>Start Date</i>, <i>Latest First</i>, Limit <i>1</i>.</li>
@@ -738,7 +758,7 @@ function claudeSheet(key) {
     <div class="stack health-steps">
       <p>Talk to Claude in the Claude app (typing or dictation). Claude reads your week here, adds tasks with deadlines (the calendar fits them in), moves blocks, ticks things off and logs check-ins. It shows up on all your devices within seconds.</p>
       ${key ? `<div class="note"><p><b>Your connector link</b> is below. It contains a private key and is shown once, so copy it into Claude now. Making a new link stops the old one working.</p></div>
-        ${copy('Link', CONNECTOR_BASE + key)}` : `<button class="btn btn-primary" data-act="claude-key">Make my connector link</button>`}
+        ${copy('Link', CONNECTOR_BASE + key)}` : linkState('claude', 'claude-key', 'connector link')}
       <ol class="steps">
         <li>Open Claude (easiest on <b>claude.ai</b> in Safari or the Mac app) → <b>Settings → Connectors → Add custom connector</b>.</li>
         <li>Name: <i>Daily Chunker</i>. URL: paste the link. Then <b>Add</b>. It then works in the Claude app on your iPhone and iPad too.</li>
@@ -754,6 +774,8 @@ async function makeClaudeKey() {
   try {
     await Cloud.rpc('chunker_set_mcp_key', { p_key: key });
     await Cloud.syncNow(); // make sure Claude sees everything that's on this device
+    ui.confirmLink = null;
+    links = { ...(links || {}), claude: new Date().toISOString() };
     claudeSheet(key);
   } catch (e) {
     toast(/function|not find|PGRST202/i.test(e.message) ? 'The connector isn’t set up in Supabase yet.' : e.message);
@@ -765,6 +787,8 @@ async function makeHealthKey() {
   const key = 'chk_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   try {
     await Cloud.rpc('chunker_set_health_key', { p_key: key });
+    ui.confirmLink = null;
+    links = { ...(links || {}), health: new Date().toISOString() };
     healthSheet(key);
   } catch (e) {
     toast(/function|not find|PGRST202/i.test(e.message) ? 'Run the latest supabase/chunker.sql in Supabase first.' : e.message);
@@ -1366,8 +1390,8 @@ function prefsSheet() {
         <label class="field">Calories: stay under<input class="input" type="number" inputmode="numeric" min="800" max="6000" step="50" id="p-cal" data-pref="calMax" value="${s.calMax || 1800}"></label>
         <label class="field">Gym sessions a week<select class="input" id="p-gym" data-pref="gymTarget">${[2, 3, 4, 5].map((n) => `<option value="${n}" ${(s.gymTarget || 3) === n ? 'selected' : ''}>${n} or more</option>`).join('')}</select></label>
       </div>
-      <div class="stack" style="gap:8px"><span class="field">Plan with Claude</span><button class="btn btn-sm" data-act="claude-setup" style="justify-self:start">Talk to Claude, and it updates your week here</button></div>
-      <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">Weight and body fat from Apple Health</button></div>
+      <div class="stack" style="gap:8px"><span class="field">Plan with Claude</span><button class="btn btn-sm" data-act="claude-setup" style="justify-self:start">${links?.claude ? '✓ Connected · ' : ''}Talk to Claude, and it updates your week here</button></div>
+      <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">${links?.health ? '✓ Connected · ' : ''}Weight and body fat from Apple Health</button></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
       <div class="stack" style="gap:8px"><span class="field">Appearance</span>${seg('pref-theme', s.theme, [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}</div>
@@ -1935,9 +1959,11 @@ const actions = {
   'cal-refresh'() { refreshCalendars(true); calendarsSheet(); },
   'export-ics'() { exportICS(); },
   'log-body'() { bodySheet(); },
-  'health-setup'() { healthSheet(); },
+  'health-setup'() { ui.confirmLink = null; healthSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Apple Health') healthSheet(); }); },
+  'link-new'(el) { ui.confirmLink = el.dataset.k; el.dataset.k === 'claude' ? claudeSheet() : healthSheet(); },
+  'link-keep'() { const k = ui.confirmLink; ui.confirmLink = null; k === 'claude' ? claudeSheet() : healthSheet(); },
   'health-key'() { makeHealthKey(); },
-  'claude-setup'() { claudeSheet(); },
+  'claude-setup'() { ui.confirmLink = null; claudeSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Plan with Claude') claudeSheet(); }); },
   'claude-key'() { makeClaudeKey(); },
   copy(el) { navigator.clipboard?.writeText(el.dataset.v).then(() => toast('Copied.')).catch(() => toast('Press and hold the text to copy it.')); },
   'new-habit'() { ui.editing = { id: uid(), isNew: true, name: '', minutes: 30, area: 'health', days: [] }; habitSheet(); },
@@ -2081,7 +2107,7 @@ document.addEventListener('keydown', (e) => {
   else if (!$('#sheet').hidden) closeSheet();
 });
 
-$('#open-prefs').addEventListener('click', () => { prefsSheet(); Cloud.loadProviders(); });
+$('#open-prefs').addEventListener('click', () => { prefsSheet(); Cloud.loadProviders(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Settings') prefsSheet(); }); });
 window.addEventListener('hashchange', () => { ui.scrollWeek = true; render(); window.scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
@@ -2104,6 +2130,7 @@ Cloud.init({
   onPulled: function pulled() {
     if (drag || document.body.dataset.inking) { setTimeout(pulled, 1500); return; }
     upgrade();
+    applyTheme();
     reflowNow();
     render();
   },

@@ -179,3 +179,16 @@ revoke execute on function public.chunker_mcp_write(text, jsonb) from public;
 grant execute on function public.chunker_mcp_check(text) to anon, authenticated;
 grant execute on function public.chunker_mcp_read(text) to anon, authenticated;
 grant execute on function public.chunker_mcp_write(text, jsonb) to anon, authenticated;
+
+-- Which links (Claude connector, Apple Health) this account already has, so every device can show "Connected".
+create or replace function public.chunker_link_status()
+returns json language plpgsql stable security definer set search_path to '' as $$
+begin
+  if auth.uid() is null then raise exception 'Sign in first'; end if;
+  return json_build_object(
+    'claude', (select created_at from public.chunker_mcp_keys where user_id = auth.uid()),
+    'health', (select created_at from public.chunker_health_keys where user_id = auth.uid())
+  );
+end $$;
+revoke all on function public.chunker_link_status() from public, anon;
+grant execute on function public.chunker_link_status() to authenticated;

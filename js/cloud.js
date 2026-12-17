@@ -7,7 +7,7 @@
 
 import { CLOUD } from './cloud-config.js';
 import { onSave } from './store.js';
-import { toRows, hash, mergeRecord, applyRecord } from './sync-merge.js';
+import { toRows, hash, mergeRecord, applyRecord, firstSettings } from './sync-merge.js';
 
 const SESSION_KEY = 'chunker:cloud-session';
 const STATE_KEY = 'chunker:cloud-state';
@@ -292,7 +292,11 @@ async function pull() {
       const rh = hash(remote);
       if (st.snap[k] === rh) continue; // nothing new
       const mine = st.dirty[k];
-      const value = mergeRecord(r.kind, cur.get(k), remote, mine?.at, r.client_at);
+      // The first time this device sees your settings, they win over this device's defaults
+      // (keeping anything only this device has), so signing in on a new phone never resets them.
+      const value = r.kind === 'settings' && st.snap[k] === undefined && remote && cur.get(k)
+        ? firstSettings(cur.get(k), remote)
+        : mergeRecord(r.kind, cur.get(k), remote, mine?.at, r.client_at);
       if (applyRecord(app, r.kind, r.id, value)) changed = true;
       if (rh === undefined) delete st.snap[k]; else st.snap[k] = rh;
       const nowH = hash(toRows(app).get(k));

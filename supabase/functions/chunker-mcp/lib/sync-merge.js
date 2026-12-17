@@ -2,7 +2,7 @@
 // Pure functions, so they can be tested without a network.
 
 // Settings that stay on each device (your AI key never leaves the browser it was typed into).
-export const LOCAL_SETTINGS = ['aiKey', 'theme'];
+export const LOCAL_SETTINGS = ['aiKey']; // everything else in Settings (theme too) follows you across devices
 
 // Each device places future blocks itself (the same way), so only blocks that are part of the record
 // are synced: ticked, pinned (you moved them), or whose time has come. Syncing every automatic
@@ -18,6 +18,9 @@ export function cleanHabit(h) {
   if (!h.placed) return rest;
   return { ...rest, placed: Object.fromEntries(Object.entries(h.placed).filter(([, p]) => p.pinned || p.kept || p.skipped)) };
 }
+
+/** The first time a device sees your synced settings: they win over its defaults; keys only it has are kept. */
+export const firstSettings = (local, remote) => ({ ...(local || {}), ...remote });
 
 export const syncedSettings = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !LOCAL_SETTINGS.includes(k)));
 

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultState } from '../js/store.js';
 import { reflow } from '../js/calendar.js';
-import { toRows, hash, mergeRecord, applyRecord, cleanTask } from '../js/sync-merge.js';
+import { toRows, hash, mergeRecord, applyRecord, cleanTask, firstSettings } from '../js/sync-merge.js';
 
 const TODAY = '2026-11-23'; // a Monday
 const NOON = 12 * 60;
@@ -32,12 +32,13 @@ test('ticked, pinned and past blocks are synced; automatic future ones are not',
   assert.ok(toRows(s2).get('task:a').blocks.some((b) => b.id === first.id && b.kept));
 });
 
-test('AI key and theme stay on the device', () => {
+test('the AI key stays on the device; the theme syncs', () => {
   const s = defaultState();
   s.settings.aiKey = 'sk-ant-secret';
   const synced = toRows(s).get('settings:main');
   assert.equal(synced.aiKey, undefined);
-  assert.equal(synced.theme, undefined);
+  s.settings.theme = 'dark';
+  assert.equal(toRows(s).get('settings:main').theme, 'dark');
   const other = defaultState();
   other.settings.aiKey = 'mine';
   applyRecord(other, 'settings', 'main', { ...synced, capWork: 90 });
@@ -103,4 +104,15 @@ test('jobs sync as their own records; a tick on either device wins', async () =>
   assert.equal(fresh.jobs[0].text, 'New');
   assert.equal(applyRecord(fresh, 'job', 'k', undefined), true);
   assert.equal(fresh.jobs.length, 0);
+});
+
+test('signing in on a new device keeps your synced settings over its defaults', () => {
+  const fresh = { calMax: 1800, gymTarget: 3, calendars: [], theme: 'auto', onlyHere: 1 };
+  const cloud = { calMax: 1650, gymTarget: 4, calendars: [{ id: 'r', url: 'https://x', name: 'Rota' }], theme: 'dark' };
+  const out = firstSettings(fresh, cloud);
+  assert.equal(out.calMax, 1650);
+  assert.equal(out.gymTarget, 4);
+  assert.equal(out.calendars.length, 1);
+  assert.equal(out.theme, 'dark');
+  assert.equal(out.onlyHere, 1);
 });

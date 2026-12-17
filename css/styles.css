@@ -1003,3 +1003,5 @@ div.field .seg { justify-self: start; }
 .pill.hp.skipped span { text-decoration: line-through; text-decoration-thickness: 1px; }
 .pill.hp.anytime:not(.on) { opacity: .8; }
 .pill.holding { transform: scale(.94); }
+.note-ok::before { background: var(--green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 22%, transparent); }
+.link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
