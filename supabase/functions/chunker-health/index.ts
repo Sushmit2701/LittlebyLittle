@@ -53,11 +53,11 @@ Deno.serve(async (req: Request) => {
   const fat = p.fat || p.bodyfat || p.p_fat || '';
   const steps = p.steps || p.p_steps || '';
   if (!key) return text('Missing the Health key. Make one in Daily Chunker: Settings → Apple Health.', 400);
-  // A week of steps in one go: days=<start dates, one per line>&steps=<daily totals, one per line>
+  // A week of steps in one go: days=<start dates>&steps=<daily totals>, one per line or split by ";"
   // (from Find Health Samples grouped by day). Each day is saved on its own date, so past days fix themselves.
-  const dayList = (p.days || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  const dayList = (p.days || '').split(/\r?\n|;/).map((x) => x.trim()).filter(Boolean);
   if (dayList.length) {
-    const vals = steps.split(/\r?\n/).map((x) => x.trim());
+    const vals = steps.split(/\r?\n|;/).map((x) => x.trim());
     const saved: string[] = [];
     for (let i = 0; i < Math.min(dayList.length, 31); i++) {
       const d = toDate(dayList[i]);
