@@ -73,23 +73,24 @@ function stepsChart(today, usual, avg, nowMin) {
   return s + '</svg>';
 }
 
-function weightChart(pts, avg, today) {
+function weightChart(pts, avg, today, days = 30) {
   const vs = pts.map((p) => p.v), lo = Math.min(...vs, avg) - 0.6, hi = Math.max(...vs, avg) + 0.6;
-  const from = addDays(today, -29);
-  const X = (d) => PAD + (Math.max(0, diffDays(from, d)) / 29) * (W - PAD * 2), Y = (v) => H - 20 - ((v - lo) / (hi - lo)) * (H - 30);
-  const path = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.v).toFixed(1)}`).join(' ');
+  const from = addDays(today, -(days - 1));
+  const X = (d) => PAD + (Math.max(0, diffDays(from, d)) / (days - 1)) * (W - PAD * 2), Y = (v) => H - 20 - ((v - lo) / (hi - lo)) * (H - 30);
+  // a gap of more than 3 weeks breaks the line, so missing months don't look like a steady change
+  const path = pts.map((p, i) => `${i && diffDays(pts[i - 1].d, p.d) <= 21 ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.v).toFixed(1)}`).join(' ');
   let s = `<svg class="hl-chart" viewBox="0 0 ${W} ${H}" aria-hidden="true">`;
   s += `<line x1="${PAD}" x2="${W - PAD}" y1="${Y(avg)}" y2="${Y(avg)}" class="hl-avg solid"/>`;
   if (pts.length > 1) s += `<path d="${path}" class="hl-today" style="stroke:var(--c)"/>`;
-  pts.forEach((p, i) => { s += `<circle cx="${X(p.d)}" cy="${Y(p.v)}" r="${i === pts.length - 1 ? 6 : 3.5}" style="fill:var(--c)" class="hl-dot"/>`; });
-  const mid = addDays(today, -15);
+  pts.forEach((p, i) => { if (days > 100 && i !== pts.length - 1) return; s += `<circle cx="${X(p.d)}" cy="${Y(p.v)}" r="${i === pts.length - 1 ? 6 : days > 40 ? 2.5 : 3.5}" style="fill:var(--c)" class="hl-dot"/>`; });
+  const mid = addDays(today, -Math.round(days / 2));
   s += `<text x="${PAD}" y="${H - 2}">${fmtDay(from).replace(/^\w+ /, '')}</text><text x="${X(mid)}" y="${H - 2}" text-anchor="middle">${fmtDay(mid).replace(/^\w+ /, '')}</text><text x="${W - PAD}" y="${H - 2}" text-anchor="end">today</text>`;
   return s + '</svg>';
 }
 
 /** Weigh-ins and body fat over the last 30 days, oldest first. */
-function last30(state, today, key) {
-  const from = addDays(today, -29);
+function last30(state, today, key, days = 30) {
+  const from = addDays(today, -(days - 1));
   return Object.entries(state.body || {})
     .filter(([d, v]) => d >= from && d <= today && typeof v?.[key] === 'number')
     .map(([d, v]) => ({ d, v: v[key] }))
@@ -159,7 +160,7 @@ export function bodyCards({ state, today, nowMin = 0 }) {
 }
 
 /** What slides up when a card is tapped: the last 7 days, and a way to add a weigh-in. */
-export function bodyWeekSheet(state, today, kind) {
+export function bodyWeekSheet(state, today, kind, range = '30') {
   const days = Array.from({ length: 7 }, (_, i) => addDays(today, -i));
   if (kind === 'steps') {
     const vals = days.map((d) => state.body?.[d]?.steps).filter((n) => typeof n === 'number');
@@ -171,10 +172,23 @@ export function bodyWeekSheet(state, today, kind) {
       ${vals.length ? `<tr><td><b>Average</b></td><td><b>${fmt(avg)}</b></td></tr>` : ''}</table>
       <p class="small muted">From Apple Health. Each day keeps the last total your shortcut sent.</p>`;
   }
+  const RANGES = { '30': 30, '90': 91, '365': 365 };
+  const span = RANGES[range] || 30;
+  const kg = last30(state, today, 'kg', span);
+  const seg = `<div class="seg" role="group" aria-label="How far back">${[['30', '30 days'], ['90', '3 months'], ['365', '1 year']].map(([k, l]) => `<button type="button" data-act="body-range" data-r="${k}" aria-pressed="${String(RANGES[k] === span)}">${l}</button>`).join('')}</div>`;
+  let chart = '<p class="muted">No weigh-ins in this time.</p>';
+  if (kg.length) {
+    const vs = kg.map((p) => p.v), avg = vs.reduce((a, b) => a + b, 0) / vs.length;
+    const change = kg[kg.length - 1].v - kg[0].v;
+    chart = `<div class="hl" style="--c:var(--blue);cursor:default">${weightChart(kg, avg, today, span)}</div>
+      <div class="hl-stats"><span><b>${avg.toFixed(1)}</b> average</span><span><b>${Math.min(...vs).toFixed(1)}–${Math.max(...vs).toFixed(1)}</b> range</span>
+      ${kg.length > 1 ? `<span><b>${change > 0 ? '+' : change < 0 ? '−' : ''}${Math.abs(change).toFixed(1)}</b> since ${fmtDay(kg[0].d, today).replace(/^\w+ /, '')}</span>` : ''}</div>`;
+  }
   const rows = Object.entries(state.body || {})
     .filter(([d, v]) => d <= today && (typeof v?.kg === 'number' || typeof v?.fat === 'number'))
     .sort((a, b) => b[0].localeCompare(a[0])).slice(0, 10);
-  return `<table class="hl-table"><tr><th>Day</th><th>Weight</th><th>Body fat</th></tr>
+  return `${seg}${chart}
+    <table class="hl-table"><tr><th>Day</th><th>Weight</th><th>Body fat</th></tr>
     ${rows.map(([d, v]) => `<tr><td>${fmtDay(d, today)}</td><td>${typeof v.kg === 'number' ? `${v.kg.toFixed(1)} kg` : '–'}</td><td>${typeof v.fat === 'number' ? `${v.fat.toFixed(1)}%` : '–'}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">Nothing yet.</td></tr>'}
     </table>
     <div class="row"><button class="btn btn-primary btn-sm" data-act="log-body">Add a weigh-in</button><button class="btn-text" data-act="health-setup">Apple Health</button></div>

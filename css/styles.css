@@ -1038,6 +1038,8 @@ div.field .seg { justify-self: start; }
 .hl-bars span { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; font-size: .72rem; font-weight: 700; color: var(--muted); }
 .hl-bars i { align-self: end; display: block; border-radius: 6px 6px 3px 3px; background: color-mix(in srgb, var(--c) 45%, transparent); }
 .hl-bars .is-today i { background: var(--c); }
+.hl-stats { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: .9rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hl-stats b { color: var(--ink); font-family: var(--font-display); font-size: 1.05rem; }
 .hl-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .hl-table td, .hl-table th { padding: 9px 4px; border-bottom: 1px solid var(--line); text-align: right; }
 .hl-table td:first-child, .hl-table th:first-child { text-align: left; }

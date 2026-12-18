@@ -667,6 +667,9 @@ function areaCheer(h, d) {
     setTimeout(() => { toast(`${AREAS[h.area].label} is done for today. Yay!`); pipHop(); }, 350);
   }
 }// ----- weight and body fat -----
+function bodyWeek(kind) {
+  openSheet(`${sheetHead(kind === 'steps' ? 'Steps · last 7 days' : 'Weight and body fat')}<div class="stack">${bodyWeekSheet(state, today, kind, ui.bodyRange)}</div>`);
+}
 function bodySheet() {
   const v = state.body[today] || {};
   openSheet(`${sheetHead('Add weight')}
@@ -1973,7 +1976,8 @@ const actions = {
   'cal-refresh'() { refreshCalendars(true); calendarsSheet(); },
   'export-ics'() { exportICS(); },
   'log-body'() { bodySheet(); },
-  'body-week'(el) { openSheet(`${sheetHead(el.dataset.k === 'steps' ? 'Steps · last 7 days' : 'Weight and body fat')}<div class="stack">${bodyWeekSheet(state, today, el.dataset.k)}</div>`); },
+  'body-week'(el) { ui.bodyRange = '30'; bodyWeek(el.dataset.k); },
+  'body-range'(el) { ui.bodyRange = el.dataset.r; bodyWeek('weight'); },
   'health-setup'() { ui.confirmLink = null; healthSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Apple Health') healthSheet(); }); },
   'link-new'(el) { ui.confirmLink = el.dataset.k; el.dataset.k === 'claude' ? claudeSheet() : healthSheet(); },
   'link-keep'() { const k = ui.confirmLink; ui.confirmLink = null; k === 'claude' ? claudeSheet() : healthSheet(); },
