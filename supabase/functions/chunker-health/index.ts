@@ -80,5 +80,11 @@ Deno.serve(async (req: Request) => {
     const msg = out?.message || `error ${res.status}`;
     return text(/Unknown Health key/.test(msg) ? 'That Health key isn’t valid any more. Make a new one in Daily Chunker: Settings → Apple Health.' : `Couldn’t save: ${msg}`, 400);
   }
-  return text(out === 'saved' ? `Saved to Daily Chunker:${kg ? ` ${kg}` : ''}${fat ? `, body fat ${fat}` : ''}${steps ? `, ${steps} steps` : ''}.` : 'Nothing to save: the numbers looked wrong.');
+  const num = (v: string) => parseFloat(String(v).replace(',', '.'));
+  const parts = [
+    kg && !isNaN(num(kg)) ? `${num(kg).toFixed(1)} kg` : '',
+    fat && !isNaN(num(fat)) ? `body fat ${(num(fat) < 1 ? num(fat) * 100 : num(fat)).toFixed(1)}%` : '',
+    steps && !isNaN(num(steps.replace(/,/g, ''))) ? `${Math.round(num(steps.replace(/,/g, ''))).toLocaleString('en-GB')} steps` : '',
+  ].filter(Boolean);
+  return text(out === 'saved' ? `Saved: ${parts.join(', ')}.` : 'Nothing to save: the numbers looked wrong.');
 });
