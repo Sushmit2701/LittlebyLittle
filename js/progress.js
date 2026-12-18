@@ -1,28 +1,13 @@
-// Progress: Pip's mountain, the gym and calorie systems, weight and body fat, and every habit's boxes.
+// Progress: the score, steps/weight/body fat (body-view.js), Pip's mountain, gym and calories, and every habit's boxes.
 import { addDays, weekStart, fmtDay, fromStr } from './dates.js';
 import {
   AREAS, AREA_ORDER, habitStreak, habitRate, heatmap, gymStreak, gymWeeks, calStreak, isAnytime, anytimeStats,
-  bodySeries, range, consistency, campFor, CAMPS, votes,
+  consistency, campFor, CAMPS, votes,
 } from './life.js';
 import { pipScene } from './pip.js';
 
-/** Steps from Apple Health: the last 7 days as small bars, with the daily average. Hidden until steps arrive. */
-function stepsCard(state, today) {
-  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i - 6)).map((d) => ({ d, n: state.body?.[d]?.steps }));
-  const known = days.filter((x) => typeof x.n === 'number');
-  if (!known.length) return '';
-  const avg = Math.round(known.reduce((a, x) => a + x.n, 0) / known.length);
-  const max = Math.max(1000, ...known.map((x) => x.n));
-  const last = known[known.length - 1];
-  const fmt = (n) => n.toLocaleString('en-GB');
-  return `<section class="card system" style="--c:var(--green)">
-    <p class="eyebrow">Steps · 7-day average</p>
-    <p class="big-num">${fmt(avg)}<small> a day</small></p>
-    <div class="steps-bars" aria-hidden="true">${days.map((x) => `<span class="${x.d === today ? 'is-today' : ''}" title="${fmtDay(x.d, today)}: ${typeof x.n === 'number' ? fmt(x.n) : 'no data'}"><i style="height:${typeof x.n === 'number' ? Math.max(4, Math.round((100 * x.n) / max)) : 0}%"></i>${'MTWTFSS'[(fromStr(x.d).getDay() + 6) % 7]}</span>`).join('')}</div>
-    <p class="small muted">${last.d === today ? 'Today so far' : fmtDay(last.d, today)}: ${fmt(last.n)} steps. From Apple Health.</p>
-  </section>`;
-}
 import { meterSection } from './meter-view.js';
+import { bodyCards } from './body-view.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -47,30 +32,6 @@ export function pipCard({ state, today }) {
     ${pipScene(p.score, { resting: p.resting, mini: true })}
     <div><p class="eyebrow">${p.camp.name}</p><p class="pip-line">${line}</p></div>
   </a>`;
-}
-
-function weightChart(series, unit) {
-  if (series.length < 2) return '';
-  const W = 320;
-  const H = 120;
-  const pad = 10;
-  const vs = series.flatMap((p) => [p.v, p.avg]);
-  const lo = Math.min(...vs) - 0.3;
-  const hi = Math.max(...vs) + 0.3;
-  const t0 = fromStr(series[0].d).getTime();
-  const t1 = Math.max(t0 + 864e5, fromStr(series[series.length - 1].d).getTime());
-  const X = (d) => pad + ((fromStr(d).getTime() - t0) / (t1 - t0)) * (W - pad * 2);
-  const Y = (v) => pad + (1 - (v - lo) / (hi - lo)) * (H - pad * 2);
-  const line = series.map((p, i) => `${i ? 'L' : 'M'}${X(p.d).toFixed(1)} ${Y(p.avg).toFixed(1)}`).join('');
-  const area = `${line} L${X(series[series.length - 1].d).toFixed(1)} ${H} L${X(series[0].d).toFixed(1)} ${H} Z`;
-  const last = series[series.length - 1];
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Trend from ${series[0].avg.toFixed(1)} to ${last.avg.toFixed(1)} ${unit}">
-    <line class="grid" x1="0" x2="${W}" y1="${Y((lo + hi) / 2)}" y2="${Y((lo + hi) / 2)}"/>
-    <path class="area" d="${area}"/>
-    ${series.map((p) => `<circle class="raw" cx="${X(p.d).toFixed(1)}" cy="${Y(p.v).toFixed(1)}" r="2"/>`).join('')}
-    <path class="line" d="${line}" fill="none"/>
-    <circle class="end" cx="${X(last.d).toFixed(1)}" cy="${Y(last.avg).toFixed(1)}" r="4.5"/>
-  </svg>`;
 }
 
 function gymBars(weeks, target) {
@@ -112,11 +73,7 @@ export function renderProgress({ state, today, esc, tint, nowMin = 0 }) {
   const pct = Math.round(p.score * 100);
   const g = gymStreak(state, today, target);
   const cs = calStreak(state, today);
-  const kg = bodySeries(state, 'kg', today, 90);
-  const fat = bodySeries(state, 'fat', today, 90);
   const monthFrom = today.slice(0, 8) + '01';
-  const kgMonth = range(kg.filter((x) => x.d >= monthFrom));
-  const fatMonth = range(fat.filter((x) => x.d >= monthFrom));
   const v = votes(state, monthFrom, today);
   const vTotal = Object.values(v).reduce((a, b) => a + b, 0);
   const month = MONTHS[fromStr(today).getMonth()];
@@ -157,6 +114,8 @@ export function renderProgress({ state, today, esc, tint, nowMin = 0 }) {
       <p class="lede">Systems, not goals. Every tick is a vote for the person you’re becoming.</p>
     </section>
 
+    ${bodyCards({ state, today, nowMin })}
+
     ${meterSection({ state, today, nowMin })}
 
     <section class="card pip-hero">
@@ -190,15 +149,6 @@ export function renderProgress({ state, today, esc, tint, nowMin = 0 }) {
         </div>
       </section>
 
-      <section class="card system" style="--c:var(--blue)">
-        <p class="eyebrow">Weight · 7-day average</p>
-        ${kg.length ? `<p class="big-num">${kg[kg.length - 1].avg.toFixed(1)}<small> kg</small></p>
-          ${weightChart(kg, 'kg')}
-          <p class="small muted">${kgMonth ? `${month}: ${kgMonth.min.toFixed(1)}–${kgMonth.max.toFixed(1)} kg` : ''}${fat.length ? ` · body fat ${fat[fat.length - 1].avg.toFixed(1)}%${fatMonth ? ` (${fatMonth.min.toFixed(1)}–${fatMonth.max.toFixed(1)}%)` : ''}` : ''}</p>`
-          : '<p class="muted">No weigh-ins yet. Add one, or connect Apple Health and it fills in by itself.</p>'}
-        <div class="row"><button class="btn btn-sm" data-act="log-body">Add weight</button><button class="btn-text" data-act="health-setup">Apple Health</button></div>
-      </section>
-      ${stepsCard(state, today)}
     </div>
 
     ${vTotal ? `<section class="card votes">

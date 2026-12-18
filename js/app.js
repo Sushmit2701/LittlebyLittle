@@ -8,6 +8,7 @@ import * as Cloud from './cloud.js';
 import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, habitMark, gymStreak } from './life.js';
 import { renderProgress } from './progress.js';
 import { meterCard } from './meter-view.js';
+import { bodyWeekSheet } from './body-view.js';
 import { noteLetGo, jobMin } from './meter.js';
 import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hoursOf, hhmm, toMin, isPast,
@@ -1972,6 +1973,7 @@ const actions = {
   'cal-refresh'() { refreshCalendars(true); calendarsSheet(); },
   'export-ics'() { exportICS(); },
   'log-body'() { bodySheet(); },
+  'body-week'(el) { openSheet(`${sheetHead(el.dataset.k === 'steps' ? 'Steps · last 7 days' : 'Weight and body fat')}<div class="stack">${bodyWeekSheet(state, today, el.dataset.k)}</div>`); },
   'health-setup'() { ui.confirmLink = null; healthSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Apple Health') healthSheet(); }); },
   'link-new'(el) { ui.confirmLink = el.dataset.k; el.dataset.k === 'claude' ? claudeSheet() : healthSheet(); },
   'link-keep'() { const k = ui.confirmLink; ui.confirmLink = null; k === 'claude' ? claudeSheet() : healthSheet(); },

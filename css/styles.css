@@ -1007,7 +1007,38 @@ div.field .seg { justify-self: start; }
 .link-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 /* steps from Apple Health */
-.steps-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 90px; align-items: end; }
-.steps-bars span { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; font-size: .72rem; font-weight: 700; color: var(--muted); }
-.steps-bars i { align-self: end; display: block; border-radius: 6px 6px 3px 3px; background: color-mix(in srgb, var(--c) 55%, transparent); }
-.steps-bars .is-today i { background: var(--c); }
+/* Steps, weight and body fat: small Apple Health-style highlight cards (body-view.js) */
+.hl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.hl { display: grid; gap: 8px; align-content: start; text-align: left; color: inherit; font: inherit; border: 0; cursor: pointer; width: 100%; }
+.hl:active { box-shadow: var(--inset); }
+.hl-head { display: flex; justify-content: space-between; align-items: center; }
+.hl-more { color: var(--muted); font-size: 1.3rem; line-height: 1; }
+.hl-line { font-family: var(--font-display); font-weight: 800; font-size: 1.08rem; line-height: 1.3; }
+.hl-nums { display: flex; gap: 22px; flex-wrap: wrap; }
+.hl-nums > span { display: grid; }
+.hl-key { font-size: .8rem; font-weight: 800; color: var(--muted); }
+.hl-nums b { font-family: var(--font-display); font-weight: 800; font-size: 2rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.hl-nums b small { font-size: .95rem; color: var(--muted); margin-left: 2px; }
+.hl-nums .muted-num { color: var(--muted); }
+.hl-chart { display: block; width: 100%; height: auto; overflow: visible; margin-top: 4px; }
+.hl-chart text { font-size: 11px; fill: var(--muted); font-family: var(--font-body); }
+.hl-chart path { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.hl-chart .hl-today { stroke-width: 3.5; }
+.hl-chart .hl-usual { stroke: var(--muted); }
+.hl-chart .hl-later { stroke: var(--line); }
+.hl-chart .hl-avg { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 4 5; opacity: .8; }
+.hl-chart .hl-avg.solid { stroke-dasharray: none; stroke-width: 2.5; opacity: .6; }
+.hl-chart .hl-dot, .hl-chart .hl-dot-usual { stroke: var(--clay); stroke-width: 2.5; }
+.hl-chart .hl-dot-usual { fill: var(--muted); }
+.hl-fat { grid-template-columns: 1fr auto; align-items: center; }
+.hl-fat > span { display: grid; gap: 2px; }
+.hl-fat b { font-family: var(--font-display); font-weight: 800; font-size: 1.9rem; font-variant-numeric: tabular-nums; }
+.hl-fat b small { font-size: 1rem; color: var(--muted); }
+.hl-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; height: 110px; align-items: end; }
+.hl-bars span { display: grid; grid-template-rows: 1fr auto; height: 100%; gap: 4px; text-align: center; font-size: .72rem; font-weight: 700; color: var(--muted); }
+.hl-bars i { align-self: end; display: block; border-radius: 6px 6px 3px 3px; background: color-mix(in srgb, var(--c) 45%, transparent); }
+.hl-bars .is-today i { background: var(--c); }
+.hl-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.hl-table td, .hl-table th { padding: 9px 4px; border-bottom: 1px solid var(--line); text-align: right; }
+.hl-table td:first-child, .hl-table th:first-child { text-align: left; }
+.hl-table th { font-size: .72rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }

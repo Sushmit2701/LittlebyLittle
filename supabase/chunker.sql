@@ -195,3 +195,4 @@ grant execute on function public.chunker_link_status() to authenticated;
 
 -- Apple Health can also send steps (the day's total); see supabase/functions/chunker-health.
 -- chunker_log_body(p_key, p_kg, p_fat, p_date, p_steps): applied as migration "chunker_log_body_steps".
+-- Migration "chunker_log_body_steps_through_day": today's steps also keep each reading as [minute, steps] in data.stepsAt (max 96), so Progress can draw the day as a line.
