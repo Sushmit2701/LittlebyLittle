@@ -855,7 +855,7 @@ function jobMeta(j, d = today) {
   ].filter(Boolean).join(' · ');
 }
 function jobRow(j, d = today) {
-  return `<li class="jl ${j.done ? 'is-done' : ''} ${j.where ? `w-${j.where}` : ''}">
+  return `<li class="jl ${j.done ? 'is-done' : ''} ${j.where ? `w-${j.where}` : ''} ${j.pri ? `pri-${j.pri}` : ''}" data-job="${j.id}">
     <button class="tick sm" data-act="job-tick" data-id="${j.id}" aria-pressed="${!!j.done}" aria-label="Done: ${esc(j.text)}">${CHECK}</button>
     <button class="job-body" data-act="job-open" data-id="${j.id}"><b>${esc(j.text)}</b>${jobMeta(j, d) ? `<small>${esc(jobMeta(j, d))}</small>` : ''}</button>
   </li>`;
@@ -869,7 +869,7 @@ function jobsCard(d = today) {
       <input class="input" name="text" placeholder="Add a job… “Call ward 4 at 2pm”" aria-label="Add a job">
       <button class="btn btn-primary" type="submit" aria-label="Add job">＋</button>
     </form>
-    ${list.length ? `<ul class="jobs">${list.map((j) => jobRow(j, d)).join('')}</ul>`
+    ${list.length ? `<ul class="jobs">${list.map((j) => jobRow(j, d)).join('')}</ul>${open > 1 ? '<p class="small muted jobs-hint">Hold a job to drag it up or down.</p>' : ''}`
       : '<p class="small muted">Quick things for today, at work or at home. No time slot needed: tick them off whenever.</p>'}
   </section>`;
 }
@@ -1169,6 +1169,7 @@ function addSheet() {
         <div class="field">Where${seg('t-set', e.where || '', [['', 'Anywhere'], ['work', 'Work'], ['home', 'Home']], 'data-k="where"')}</div>
         <div class="field">Time${seg('t-set', e.jobAt ? 'set' : 'any', [['any', 'Whenever'], ['set', 'At a time']], 'data-k="jobTime"')}</div>
       </div>
+      <div class="field">How urgent${seg('t-set', e.pri || '', [['red', '<i class="pri-dot red"></i>Urgent'], ['amber', '<i class="pri-dot amber"></i>Soon'], ['green', '<i class="pri-dot green"></i>Can wait'], ['', 'No colour']], 'data-k="pri"')}</div>
       ${e.jobAt ? `<div class="two">
         <label class="field">At<input class="input" type="time" name="jobAt" id="j-at" value="${e.jobAt}"></label>
         <label class="field">Takes<select class="input" name="jobMinutes" id="j-min">${JOB_LENS.map((m) => `<option value="${m}" ${+e.jobMinutes === m ? 'selected' : ''}>${D.fmtMinutes(m)}</option>`).join('')}</select></label></div>
@@ -1218,10 +1219,10 @@ function saveTaskDraft() {
   if (!e.name.trim()) return toast('Give it a name first.');
   if (e.mode === 'job') {
     const existing = jobById(e.id);
-    const data = { text: e.name.trim(), date: e.jobDate || today, where: e.where || undefined, at: e.jobAt ? toMin(e.jobAt) : undefined, minutes: e.jobAt ? +e.jobMinutes : existing?.minutes };
+    const data = { text: e.name.trim(), date: e.jobDate || today, where: e.where || undefined, pri: e.pri || undefined, at: e.jobAt ? toMin(e.jobAt) : undefined, minutes: e.jobAt ? +e.jobMinutes : existing?.minutes };
     if (existing) Object.assign(existing, data);
     else (state.jobs ||= []).push({ id: e.id, ...data, createdAt: today });
-    for (const k of ['where', 'at', 'minutes']) if (data[k] === undefined) delete (existing || jobById(e.id))[k];
+    for (const k of ['where', 'pri', 'at', 'minutes']) if (data[k] === undefined) delete (existing || jobById(e.id))[k];
     reflowNow();
     closeSheet();
     toast(existing ? 'Saved.' : `Job added${data.date !== today ? ` for ${D.fmtDay(data.date, today).toLowerCase()}` : ''}.`);
@@ -1327,7 +1328,7 @@ function timeEdit(act, id, date, start, len) {
 function openJob(id) {
   const j = jobById(id);
   if (!j) return;
-  ui.editing = taskDraft({ mode: 'job', id: j.id, name: j.text, jobDate: j.done ? j.date : j.date < today ? today : j.date, jobAt: j.at != null ? hhmm(j.at) : '', jobMinutes: j.minutes || 15, where: j.where || '' });
+  ui.editing = taskDraft({ mode: 'job', id: j.id, name: j.text, jobDate: j.done ? j.date : j.date < today ? today : j.date, jobAt: j.at != null ? hhmm(j.at) : '', jobMinutes: j.minutes || 15, where: j.where || '', pri: j.pri || '' });
   ui.confirmDelete = false;
   addSheet();
 }
@@ -1510,6 +1511,54 @@ function weekPoint(e) {
   const min = Math.round(((e.clientY - r.top) / ppm() + H0) / 15) * 15;
   return { col, date: col.dataset.date, min };
 }
+// Hold a job (about half a second), then drag it up or down to change the order. A normal tap still opens or ticks it.
+let jobDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const li = e.target.closest('.jobs .jl[data-job]:not(.is-done)');
+  if (!li || e.button > 0) return;
+  jobDrag = { li, y0: e.clientY, x0: e.clientX, on: false, pid: e.pointerId };
+  jobDrag.timer = setTimeout(() => {
+    if (!jobDrag) return;
+    jobDrag.on = true;
+    li.classList.add('lifted');
+    li.parentElement.classList.add('reordering');
+    navigator.vibrate?.(15);
+    try { li.setPointerCapture(e.pointerId); } catch { /* fine without */ }
+  }, 450);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!jobDrag) return;
+  if (!jobDrag.on) { if (Math.hypot(e.clientX - jobDrag.x0, e.clientY - jobDrag.y0) > 8) { clearTimeout(jobDrag.timer); jobDrag = null; } return; }
+  e.preventDefault();
+  const { li } = jobDrag;
+  const rows = [...li.parentElement.querySelectorAll('.jl[data-job]:not(.is-done)')];
+  for (const r of rows) {
+    if (r === li) continue;
+    const b = r.getBoundingClientRect();
+    if (e.clientY < b.top + b.height / 2 && r.compareDocumentPosition(li) & Node.DOCUMENT_POSITION_FOLLOWING) { r.before(li); break; }
+    if (e.clientY > b.top + b.height / 2 && li.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING && r === li.nextElementSibling) { r.after(li); break; }
+  }
+});
+document.addEventListener('touchmove', (e) => { if (jobDrag?.on) e.preventDefault(); }, { passive: false });
+function endJobDrag() {
+  if (!jobDrag) return;
+  clearTimeout(jobDrag.timer);
+  const { li, on } = jobDrag;
+  jobDrag = null;
+  if (!on) return;
+  li.classList.remove('lifted');
+  li.parentElement.classList.remove('reordering');
+  jobHeld = true; // the click that follows the drop shouldn't open the job
+  setTimeout(() => { jobHeld = false; }, 400);
+  [...li.parentElement.querySelectorAll('.jl[data-job]:not(.is-done)')].forEach((r, i) => { const j = jobById(r.dataset.job); if (j) j.rank = i; });
+  persist();
+  render();
+}
+let jobHeld = false;
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, endJobDrag, true);
+document.addEventListener('click', (e) => { if (jobHeld && e.target.closest('.jobs')) { jobHeld = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.jobs .jl')) e.preventDefault(); });
+
 // Hold a check-in pill (half a second) to skip that habit today; a normal tap still ticks it.
 let hold = null;
 let held = false;

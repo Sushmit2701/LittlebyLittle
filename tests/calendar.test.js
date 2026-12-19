@@ -232,3 +232,21 @@ test('a skipped habit slot is not drawn and not asked about', () => {
   assert.equal(itemsOn(s, MON, []).filter((i) => i.kind === 'habit').length, 0);
   assert.equal(reviewItems(s, '2026-12-08', 9 * 60).length, 0);
 });
+
+test('jobs: your dragged order first, then red, orange, green; open ones keep stacking from earlier days', async () => {
+  const { jobsFor } = await import('../js/calendar.js');
+  const T = '2026-12-19';
+  const s = { jobs: [
+    { id: 'a', text: 'no colour', date: T },
+    { id: 'b', text: 'green', date: T, pri: 'green' },
+    { id: 'c', text: 'red', date: T, pri: 'red' },
+    { id: 'd', text: 'old amber', date: '2026-12-17', pri: 'amber' },
+    { id: 'e', text: 'done', date: T, done: true, doneOn: T, pri: 'red' },
+  ] };
+  assert.deepEqual(jobsFor(s, T, T).map((j) => j.id), ['c', 'd', 'a', 'b', 'e']);
+  s.jobs.find((j) => j.id === 'b').rank = 0;
+  s.jobs.find((j) => j.id === 'a').rank = 1;
+  s.jobs.find((j) => j.id === 'c').rank = 2;
+  s.jobs.find((j) => j.id === 'd').rank = 3;
+  assert.deepEqual(jobsFor(s, T, T).map((j) => j.id), ['b', 'a', 'c', 'd', 'e']);
+});

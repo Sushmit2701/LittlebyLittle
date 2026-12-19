@@ -942,7 +942,17 @@ div.field .seg { justify-self: start; }
 .job-body small { color: var(--muted); font-weight: 700; font-size: .8rem; }
 .jl.w-work .job-body small::before, .jl.w-home .job-body small::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
 .jl.w-work .job-body small::before { background: var(--blue); }
-.jl.w-home .job-body small::before { background: var(--amber); }
+.jl.w-home .job-body small::before { background: var(--violet); }
+/* how urgent: the tick's ring takes the colour (red, orange, green) */
+.jl.pri-red { --c: #EF5B5B; } .jl.pri-amber { --c: #F5A33C; } .jl.pri-green { --c: var(--green); }
+.jl:not(.pri-red):not(.pri-amber):not(.pri-green) .tick:not([aria-pressed="true"])::after { border-color: var(--muted); opacity: .55; }
+.pri-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: 0; }
+.pri-dot.red { background: #EF5B5B; } .pri-dot.amber { background: #F5A33C; } .pri-dot.green { background: var(--green); }
+/* hold and drag to reorder */
+.jobs .jl { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; transition: transform .15s, box-shadow .15s; }
+.jobs.reordering { touch-action: none; }
+.jl.lifted { position: relative; z-index: 2; background: var(--clay); border-radius: 16px; box-shadow: var(--raise); transform: scale(1.02); border-bottom-color: transparent; }
+.jobs-hint { margin: 6px 0 0; }
 .jl.is-done .job-body b { text-decoration: line-through; color: var(--muted); font-weight: 600; }
 .job-day { font-weight: 800; font-size: .84rem; color: var(--muted); margin: 10px 0 2px; }
 .job-day:first-of-type { margin-top: 4px; }
