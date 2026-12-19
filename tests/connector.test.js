@@ -192,3 +192,16 @@ test('jobs: add one, it shows in the day, carries over, and ticks off', async ()
   assert.match(r.content[0].text, /tomorrow/);
   assert.equal(db.rows.get([...db.rows.keys()].find((k) => db.rows.get(k).data?.text === 'Post the forms')).data.at, undefined);
 });
+
+test('jobs: Claude can colour a job red, orange or green, from the field or from the words', async () => {
+  const db = fakeDb();
+  seed(db);
+  const a = (await tool(db, 'add_job', { text: 'Chase the MRI report', priority: 'red' })).content[0].text;
+  assert.match(a, /\(red: urgent\)/);
+  const b = (await tool(db, 'add_job', { text: 'Charge the car, green light' })).content[0].text;
+  assert.match(b, /Charge the car \(green: can wait\)/);
+  const c = (await tool(db, 'update_job', { job: 'MRI', priority: 'orange' })).content[0].text;
+  assert.match(c, /orange: soon/);
+  const day = (await tool(db, 'get_day', {})).content[0].text;
+  assert.match(day, /Chase the MRI report \[orange: soon\]/);
+});

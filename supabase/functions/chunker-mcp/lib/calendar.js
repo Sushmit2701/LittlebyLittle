@@ -59,10 +59,44 @@ const blockMin = (b) => b.end - b.start;
 export const jobLen = (j) => Math.max(5, j.minutes || 15);
 const LONG_SHIFT = 10 * 60;
 
-/** Jobs for a day: the day's own, plus open ones carried over from earlier days. */
+/** How urgent a job is: red first, then orange, then green; jobs with no colour sit between orange and green. */
+export const PRI = { red: 0, amber: 1, green: 2 };
+
+const PRI_WORD = {
+  red: 'red', urgent: 'red', asap: 'red', 'high priority': 'red',
+  orange: 'amber', amber: 'amber', yellow: 'amber', soon: 'amber', 'medium priority': 'amber',
+  green: 'green', 'can wait': 'green', 'not urgent': 'green', 'low priority': 'green',
+};
+const PRI_ALT = 'high priority|medium priority|low priority|not urgent|can wait|urgent|asap|soon|red|orange|amber|yellow|green';
+const RE_PRI_END = new RegExp(`(?:^|[\\s,;:(\\-–—]+)(?:it'?s\\s+)?(?:a\\s+)?(${PRI_ALT})(?:\\s+light)?\\)?[\\s!.]*$`, 'i');
+const RE_PRI_START = new RegExp(`^\\s*(${PRI_ALT})(?:\\s+light)?\\s*[:,\\-–—!]\\s*`, 'i');
+const RE_PRI_LIGHT = /\b(red|orange|amber|yellow|green)\s+light\b/i;
+
+/**
+ * Pull an urgency colour out of what was typed or said: "chase the MRI report, urgent",
+ * "red light: call Miss P", "charge the car green". Only at the start or end (or "… light"
+ * anywhere), so "buy green beans" stays as it is. Returns { text, pri } (pri: red | amber | green | null).
+ */
+export function splitPriority(text) {
+  const t = String(text || '');
+  for (const re of [RE_PRI_LIGHT, RE_PRI_START, RE_PRI_END]) {
+    const m = t.match(re);
+    if (!m) continue;
+    const rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).replace(/\s{2,}/g, ' ').replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, '').trim();
+    if (!rest) continue; // the whole thing is a colour: not a job name
+    return { text: rest, pri: PRI_WORD[m[1].toLowerCase()] };
+  }
+  return { text: t, pri: null };
+}
+
+/**
+ * Jobs for a day: the day's own, plus open ones carried over from earlier days (they keep stacking
+ * until ticked). Your own order (dragged by hand) comes first, then urgency, then time.
+ */
 export function jobsFor(state, date, today) {
   return (state.jobs || []).filter((j) => (j.done ? (j.doneOn || j.date) === date : j.date === date || (date === today && j.date < today)))
-    .sort((a, b) => (a.done - b.done) || ((a.at ?? 9999) - (b.at ?? 9999)) || a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+    .sort((a, b) => (!!a.done - !!b.done) || ((a.rank ?? 1e9) - (b.rank ?? 1e9)) || (PRI[a.pri] ?? 1.5) - (PRI[b.pri] ?? 1.5)
+      || ((a.at ?? 9999) - (b.at ?? 9999)) || a.date.localeCompare(b.date) || (a.createdAt || '').localeCompare(b.createdAt || ''));
 }
 
 /** Longest calendar shift on a date, in minutes (0 if none). */

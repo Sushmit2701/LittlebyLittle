@@ -866,7 +866,7 @@ function jobsCard(d = today) {
   return `<section class="card jobs-card">
     <div class="card-head"><p class="eyebrow">Jobs${d === today ? ' today' : ''}</p><span class="small muted">${list.length ? (open ? `${open} to do` : 'all done ✓') : ''}</span></div>
     <form class="job-add" id="job-quick" data-date="${d}" autocomplete="off">
-      <input class="input" name="text" placeholder="Add a job… “Call ward 4 at 2pm”" aria-label="Add a job">
+      <input class="input" name="text" placeholder="Add a job… “Call ward 4 at 2pm, urgent”" aria-label="Add a job">
       <button class="btn btn-primary" type="submit" aria-label="Add job">＋</button>
     </form>
     ${list.length ? `<ul class="jobs">${list.map((j) => jobRow(j, d)).join('')}</ul>${open > 1 ? '<p class="small muted jobs-hint">Hold a job to drag it up or down.</p>' : ''}`
@@ -1485,11 +1485,12 @@ function fillFromWords() {
   if (!e?.name) return;
   if (e.mode === 'job') {
     const j = parseJob(e.name, today);
-    if (j.date == null && j.at == null && !j.where) return;
+    if (j.date == null && j.at == null && !j.where && !j.pri) return;
     if (j.text) e.name = j.text;
     if (j.date) e.jobDate = j.date;
     if (j.at != null) { e.jobAt = hhmm(j.at); if (j.minutes) e.jobMinutes = j.minutes; }
     if (j.where) e.where = j.where;
+    if (j.pri) e.pri = j.pri;
     addSheet();
     return;
   }
@@ -2098,6 +2099,7 @@ document.addEventListener('submit', (e) => {
     const j = { id: uid(), text: p.text || raw, date: p.date || form.dataset.date || today, createdAt: today };
     if (p.at != null) { j.at = p.at; j.minutes = p.minutes || 15; } else if (p.minutes) j.minutes = p.minutes;
     if (p.where) j.where = p.where;
+    if (p.pri) j.pri = p.pri;
     (state.jobs ||= []).push(j);
     reflowNow();
     render();

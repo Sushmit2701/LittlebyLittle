@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDictation, parseOne } from '../js/parser.js';
+import { parseDictation, parseOne, parseJob } from '../js/parser.js';
 import { buildICS } from '../js/ics.js';
 
 const TODAY = '2026-11-21'; // a Saturday
@@ -48,4 +48,15 @@ test('ics file has one event per chunk at the right time', () => {
   assert.match(ics, /DTEND:20261123T073000\r\n/);
   assert.match(ics, /SUMMARY:Audit · Part 1 of 4/);
   assert.equal(ics.match(/BEGIN:VEVENT/g).length, 1);
+});
+
+test('a job can carry its urgency in words: red / orange / green, urgent / soon / can wait', () => {
+  const T = '2026-12-19';
+  assert.deepEqual([parseJob('Chase the MRI report tomorrow, urgent', T)].map((j) => [j.text, j.pri, j.date]), [['Chase the MRI report', 'red', '2026-12-20']]);
+  assert.equal(parseJob('red light: call Miss P at 2pm', T).pri, 'red');
+  assert.equal(parseJob('Email rota coordinator orange', T).pri, 'amber');
+  assert.equal(parseJob('Charge the car, green light', T).pri, 'green');
+  const beans = parseJob('Buy green beans', T);
+  assert.equal(beans.pri, null);
+  assert.match(beans.text, /green beans/i);
 });

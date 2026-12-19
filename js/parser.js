@@ -1,6 +1,7 @@
 // Turns dictated text like "Finish the shoulder dislocation audit by Friday, about three hours"
 // into { name, deadline, minutes }. Works offline with simple rules; dates are read the UK way (day/month).
 import { addDays, weekday, weekStart, lastDayOfMonth, fromStr, toStr } from './dates.js';
+import { splitPriority } from './calendar.js';
 
 const NUM = {
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
@@ -178,10 +179,12 @@ const RE_WHERE = /\b(?:at|from|in)\s+(work|the\s+hospital|hospital|home)\b|\b(?:
 
 /**
  * A quick job typed in one line: "call Miss P's secretary tomorrow at 2pm, 5 min, at work".
- * Returns { text, date, at, minutes, where }; anything not mentioned is null.
+ * Returns { text, date, at, minutes, where, pri }; anything not mentioned is null.
+ * An urgency word at the start or end sets the colour: urgent / red, soon / orange, can wait / green.
  */
 export function parseJob(text, today) {
-  let s = normalise(text);
+  const sp = splitPriority(normalise(text));
+  let s = sp.text;
   let at = null;
   const c = s.match(RE_CLOCK);
   if (c) {
@@ -199,5 +202,5 @@ export function parseJob(text, today) {
   if (dur) s = s.replace(dur.match, ' ');
   const dl = parseDeadline(s, today);
   if (dl) s = s.replace(dl.match, ' ');
-  return { text: cleanName(s), date: dl ? dl.date : null, at, minutes: dur ? dur.minutes : null, where };
+  return { text: cleanName(s), date: dl ? dl.date : null, at, minutes: dur ? dur.minutes : null, where, pri: sp.pri };
 }

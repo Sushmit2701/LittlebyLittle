@@ -12,7 +12,7 @@ import {
 } from './lib/life.js';
 import { cleanTask, cleanHabit } from './lib/sync-merge.js';
 import {
-  reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast, jobsFor, clashesOn,
+  reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hhmm, toMin, isPast, jobsFor, clashesOn, splitPriority,
 } from './lib/calendar.js';
 import { fetchCalendars as fetchCalendarsDefault } from './lib/fetch-calendars.js';
 import { weekTrend, activeStreak, level, noteLetGo } from './lib/meter.js';
@@ -20,12 +20,15 @@ import { weekTrend, activeStreak, level, noteLetGo } from './lib/meter.js';
 const SERVER = { name: 'daily-chunker', version: '2.1.0' };
 const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const TINTS = ['pink', 'amber', 'green', 'blue', 'violet'];
+const PRI_NAME = { red: 'red: urgent', amber: 'orange: soon', green: 'green: can wait' };
+/** red / orange (amber) / green, or the words for them; anything else is no colour. */
+const pickPri = (v) => splitPriority(`x ${v || ''}`).pri;
 
 const INSTRUCTIONS = `Daily Chunker is the user's personal planner: a week calendar (like Reclaim). The user is a surgical registrar in the UK; their shifts come from their rota calendar. They want calm, small steps and no guilt.
 Two kinds of things: JOBS are quick things for a day (work or home, e.g. "submit ISCP", "charge the car") with no time slot: a checklist the user ticks whenever, even at work. TASKS are bigger: they have a deadline and a total time; the app splits them into blocks (30 min to 2 h by default) and places them in free time before the deadline, around shifts. Blocks the user moves are pinned. Blocks whose time passed without a tick wait for the user: did it, reschedule, or drop.
 How to help:
 - When they talk about their day or week, call get_day (or get_week) first.
-- Quick things for today/tomorrow (under ~30 min, or doable at work) → add_job (a time is optional). Bigger things with a deadline → add_task (ask roughly how long it'll take if they didn't say). Fixed appointments → add_busy.
+- Quick things for today/tomorrow (under ~30 min, or doable at work) → add_job (a time is optional). If they say red / red light / urgent, orange / soon, or green / green light / can wait, pass it as priority (red, orange, green): it colours the job's circle. Bigger things with a deadline → add_task (ask roughly how long it'll take if they didn't say). Fixed appointments → add_busy.
 - If get_day says a task doesn't fit before its deadline, offer: make it a job, push the deadline, or drop it.
 - "Do X tomorrow at 2" → move_block. "I did X" → mark_done. "I didn't get to X" → reschedule.
 - Gym, calories (stayed under the limit or not), weight, body fat → log_checkin.
@@ -137,7 +140,7 @@ function describeDay(ctx, date) {
     if (rv.length) lines.push(`Waiting for the user to decide (past, not ticked; offer: did it / reschedule / drop, don't push):\n${rv.map((r) => r.kind === 'task' ? `- ${r.task.name}: ${D.fmtDay(r.block.date, today)} ${hhmm(r.block.start)}–${hhmm(r.block.end)}` : `- ${r.habit.name} (habit): ${D.fmtDay(r.date, today)}`).join('\n')}`);
   }
   const jobs = jobsFor(s, date, today);
-  if (jobs.length) lines.push(`Jobs (checklist, no slot needed):\n${jobs.map((j) => `- ${j.done ? '✓ ' : ''}${j.text}${j.at != null ? ` at ${hhmm(j.at)}` : ''}${j.where ? ` (${j.where})` : ''}${!j.done && j.date < date ? ` (carried over from ${D.fmtDay(j.date, today)})` : ''}`).join('\n')}`);
+  if (jobs.length) lines.push(`Jobs (checklist, no slot needed):\n${jobs.map((j) => `- ${j.done ? '✓ ' : ''}${j.text}${j.at != null ? ` at ${hhmm(j.at)}` : ''}${j.where ? ` (${j.where})` : ''}${j.pri && !j.done ? ` [${PRI_NAME[j.pri]}]` : ''}${!j.done && j.date < date ? ` (carried over from ${D.fmtDay(j.date, today)})` : ''}`).join('\n')}`);
   if (date === today) {
     const tight = s.tasks.filter((t) => t.unplaced > 0 && t.deadline <= D.addDays(today, 1));
     if (tight.length) lines.push(`Doesn't fit before its deadline (offer: make it a job, push the deadline, or drop):\n${tight.map((t) => `- ${t.name}: ${D.fmtMinutes(t.unplaced)} doesn't fit, due ${D.fmtDay(t.deadline, today)}`).join('\n')}`);
@@ -216,6 +219,7 @@ const TOOLS = [
         at: { type: 'string', description: 'Optional start time HH:MM (24-hour)' },
         minutes: { type: 'integer', description: 'Optional: how long it takes' },
         where: { type: 'string', enum: ['work', 'home'] },
+        priority: { type: 'string', enum: ['red', 'orange', 'green', 'none'], description: 'How urgent, shown as the colour of the job\'s circle: red = urgent, orange = soon, green = can wait. The user may say "red light", "urgent", "orange", "soon", "green light", "can wait"' },
       },
       required: ['text'],
       additionalProperties: false,
@@ -224,7 +228,7 @@ const TOOLS = [
   },
   {
     name: 'update_job',
-    description: 'Change a job found by text (matched loosely): move it to another day, set or clear its time, or remove it.',
+    description: 'Change a job found by text (matched loosely): move it to another day, set or clear its time, set how urgent it is (red / orange / green), or remove it.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -232,6 +236,7 @@ const TOOLS = [
         date: { type: 'string', description: 'YYYY-MM-DD' },
         at: { type: 'string', description: 'HH:MM, or "none" to clear the time' },
         rename: { type: 'string' },
+        priority: { type: 'string', enum: ['red', 'orange', 'green', 'none'], description: 'Set the colour (\"none\" clears it). How urgent, shown as the colour of the job\'s circle: red = urgent, orange = soon, green = can wait. The user may say "red light", "urgent", "orange", "soon", "green light", "can wait"' },
         remove: { type: 'boolean' },
       },
       required: ['job'],
@@ -376,14 +381,17 @@ async function callTool(name, args, env) {
   }
 
   if (name === 'add_job') {
-    const text = String(args.text || '').trim().slice(0, 160);
+    const said = splitPriority(String(args.text || '').trim());
+    const text = said.text.slice(0, 160);
     if (!text) throw new Error('text is required');
     const j = { id: uid(), text, date: pickDate(args.date, today), createdAt: today };
+    const pri = pickPri(args.priority) ?? said.pri;
+    if (pri) j.pri = pri;
     if (args.at) { j.at = pickTime(args.at, 'at'); j.minutes = args.minutes ? Math.max(2, Math.min(240, Math.round(+args.minutes))) : 15; } else if (args.minutes) j.minutes = Math.max(2, Math.min(240, Math.round(+args.minutes)));
     if (args.where === 'work' || args.where === 'home') j.where = args.where;
     s.jobs.push(j);
     await db.write(key, [jobRow(j)]);
-    return `Job added for ${fmtDate(j.date, today)}${j.at != null ? ` at ${hhmm(j.at)}` : ''}: ${j.text}.`;
+    return `Job added for ${fmtDate(j.date, today)}${j.at != null ? ` at ${hhmm(j.at)}` : ''}: ${j.text}${j.pri ? ` (${PRI_NAME[j.pri]})` : ''}.`;
   }
 
   if (name === 'update_job') {
@@ -393,8 +401,9 @@ async function callTool(name, args, env) {
     if (args.date) m.date = pickDate(args.date, today);
     if (args.at === 'none') { delete m.at; } else if (args.at) { m.at = pickTime(args.at, 'at'); m.minutes ||= 15; }
     if (args.rename) m.text = String(args.rename).trim().slice(0, 160);
+    if (args.priority === 'none') delete m.pri; else if (pickPri(args.priority)) m.pri = pickPri(args.priority);
     await db.write(key, [jobRow(m)]);
-    return `Job updated: ${m.text}, ${fmtDate(m.date, today)}${m.at != null ? ` at ${hhmm(m.at)}` : ''}.`;
+    return `Job updated: ${m.text}, ${fmtDate(m.date, today)}${m.at != null ? ` at ${hhmm(m.at)}` : ''}${m.pri ? ` (${PRI_NAME[m.pri]})` : ''}.`;
   }
 
   if (name === 'update_task') {

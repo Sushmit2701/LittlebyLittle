@@ -62,6 +62,33 @@ const LONG_SHIFT = 10 * 60;
 /** How urgent a job is: red first, then orange, then green; jobs with no colour sit between orange and green. */
 export const PRI = { red: 0, amber: 1, green: 2 };
 
+const PRI_WORD = {
+  red: 'red', urgent: 'red', asap: 'red', 'high priority': 'red',
+  orange: 'amber', amber: 'amber', yellow: 'amber', soon: 'amber', 'medium priority': 'amber',
+  green: 'green', 'can wait': 'green', 'not urgent': 'green', 'low priority': 'green',
+};
+const PRI_ALT = 'high priority|medium priority|low priority|not urgent|can wait|urgent|asap|soon|red|orange|amber|yellow|green';
+const RE_PRI_END = new RegExp(`(?:^|[\\s,;:(\\-–—]+)(?:it'?s\\s+)?(?:a\\s+)?(${PRI_ALT})(?:\\s+light)?\\)?[\\s!.]*$`, 'i');
+const RE_PRI_START = new RegExp(`^\\s*(${PRI_ALT})(?:\\s+light)?\\s*[:,\\-–—!]\\s*`, 'i');
+const RE_PRI_LIGHT = /\b(red|orange|amber|yellow|green)\s+light\b/i;
+
+/**
+ * Pull an urgency colour out of what was typed or said: "chase the MRI report, urgent",
+ * "red light: call Miss P", "charge the car green". Only at the start or end (or "… light"
+ * anywhere), so "buy green beans" stays as it is. Returns { text, pri } (pri: red | amber | green | null).
+ */
+export function splitPriority(text) {
+  const t = String(text || '');
+  for (const re of [RE_PRI_LIGHT, RE_PRI_START, RE_PRI_END]) {
+    const m = t.match(re);
+    if (!m) continue;
+    const rest = (t.slice(0, m.index) + ' ' + t.slice(m.index + m[0].length)).replace(/\s{2,}/g, ' ').replace(/^[\s,;:\-–—]+|[\s,;:\-–—]+$/g, '').trim();
+    if (!rest) continue; // the whole thing is a colour: not a job name
+    return { text: rest, pri: PRI_WORD[m[1].toLowerCase()] };
+  }
+  return { text: t, pri: null };
+}
+
 /**
  * Jobs for a day: the day's own, plus open ones carried over from earlier days (they keep stacking
  * until ticked). Your own order (dragged by hand) comes first, then urgency, then time.
