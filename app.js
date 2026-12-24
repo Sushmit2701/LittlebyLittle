@@ -8,6 +8,7 @@ import { openEditor, hasNewDraft } from './editor.js';
 import { drawLibrary } from './library.js';
 import { drawTopics, drawTopic } from './topics.js';
 import { drawReading } from './reading.js';
+import { openBackup } from './backup.js';
 
 const views = {};
 
@@ -87,6 +88,7 @@ async function start() {
   }
   subscribe(render);
   document.getElementById('add-button').addEventListener('click', addNote);
+  document.getElementById('menu-button').addEventListener('click', () => openBackup(render));
   window.addEventListener('hashchange', render);
   // Pick up changes made in another tab while this one was away.
   document.addEventListener('visibilitychange', async () => {

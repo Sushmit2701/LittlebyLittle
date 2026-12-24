@@ -3,6 +3,7 @@
 import { state } from './store.js';
 import { el, emptyState } from './ui.js';
 import { noteCard } from './cards.js';
+import { backupDue, backupBanner } from './backup.js';
 import { SOURCES, matchesFilter, matchesSearch, newestFirst } from './model.js';
 
 // Remembered while the app is open, so switching tabs keeps your place.
@@ -65,6 +66,12 @@ export function drawLibrary(view) {
     chipScroll = chips.scrollLeft;
   });
 
+  // The whole screen is redrawn after a backup, so the banner can go.
+  const redraw = () => {
+    view.replaceChildren();
+    drawLibrary(view);
+  };
+  if (backupDue()) view.append(backupBanner(redraw));
   view.append(search, chips, status, list);
   chips.scrollLeft = chipScroll;
   drawList();

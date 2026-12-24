@@ -413,6 +413,12 @@ button.delete.armed { color: var(--bg); }
   border: 2px solid var(--bg);
 }
 
+.banner { margin-bottom: 10px; }
+.banner-actions { display: flex; gap: 8px; }
+.head-spacer { min-width: 70px; }
+.settings .sheet-body p { margin: 0; }
+.last-backup { font-weight: 600; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
