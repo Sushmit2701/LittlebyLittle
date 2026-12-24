@@ -97,6 +97,9 @@ async function start() {
     if (!document.querySelector('dialog[open]')) render();
   });
   render();
+
+  // Needs https or localhost; without it the app still works while online.
+  navigator.serviceWorker?.register('sw.js').catch((error) => console.warn('Offline support unavailable', error));
 }
 
 start();
