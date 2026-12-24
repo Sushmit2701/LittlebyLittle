@@ -1,0 +1,6 @@
+# Exported backups contain my notes. Never commit them.
+*.json
+callus-backup*
+callus-notes*
+
+.DS_Store

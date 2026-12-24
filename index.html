@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Blocks every request to anywhere but this app's own files. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>Callus</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-row">
+      <h1>Callus</h1>
+      <button type="button" id="menu-button" class="icon-button" aria-label="Backup and settings">⋯</button>
+    </div>
+    <p id="storage-warning" class="warning" role="alert" hidden></p>
+  </header>
+
+  <main id="view" tabindex="-1"></main>
+
+  <button type="button" id="add-button" class="fab" aria-label="Add a note">+</button>
+
+  <nav class="tabs" aria-label="Sections">
+    <a href="#/library" data-tab="library">Library</a>
+    <a href="#/topics" data-tab="topics">Topics</a>
+    <a href="#/reading" data-tab="reading">Reading <span id="reading-count" class="count" hidden></span></a>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
