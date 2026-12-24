@@ -1,27 +1,12 @@
 // Boot, shared state and navigation.
 
 import * as storage from './storage.js';
-import { el, emptyState } from './ui.js';
-
-export const state = {
-  entries: [],
-  reading: [],
-};
+import { state, reload, subscribe } from './store.js';
+import { emptyState } from './ui.js';
+import { topicKey } from './model.js';
+import { openEditor, hasNewDraft } from './editor.js';
 
 const views = {};
-
-async function reload() {
-  const records = await storage.loadAll();
-  state.entries = records.filter((r) => r.kind === 'entry');
-  state.reading = records.filter((r) => r.kind === 'reading');
-}
-
-// Every change goes through here: write, re-read, redraw.
-export async function commit(changes) {
-  await storage.batch(changes);
-  await reload();
-  render();
-}
 
 function route() {
   const [, name = 'library', param = ''] = location.hash.split('/');
@@ -36,7 +21,7 @@ function route() {
 
 let lastHash = null;
 
-export function render() {
+function render() {
   const { name, param } = route();
   const view = document.getElementById('view');
   const draw = views[name] ?? views.library;
@@ -54,8 +39,26 @@ export function render() {
   count.hidden = open === 0;
   count.textContent = String(open);
 
+  showDraftMark();
+
   if (location.hash !== lastHash) window.scrollTo(0, 0);
   lastHash = location.hash;
+}
+
+// A dot on the + button says there is an unfinished note.
+function showDraftMark() {
+  const button = document.getElementById('add-button');
+  const draft = hasNewDraft();
+  button.classList.toggle('has-draft', draft);
+  button.setAttribute('aria-label', draft ? 'Add a note (unsaved draft)' : 'Add a note');
+}
+
+function addNote() {
+  const [, name, param] = location.hash.split('/');
+  const topic = name === 'topic'
+    ? state.entries.find((e) => topicKey(e.topic) === decodeURIComponent(param || ''))?.topic.trim()
+    : '';
+  openEditor({ topic: topic ?? '', onClose: showDraftMark });
 }
 
 views.library = (view) => view.append(emptyState('Library', 'Your notes will appear here.'));
@@ -78,6 +81,8 @@ async function start() {
     );
     return;
   }
+  subscribe(render);
+  document.getElementById('add-button').addEventListener('click', addNote);
   window.addEventListener('hashchange', render);
   // Pick up changes made in another tab while this one was away.
   document.addEventListener('visibilitychange', async () => {

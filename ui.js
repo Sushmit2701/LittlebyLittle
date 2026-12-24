@@ -21,6 +21,8 @@ let toastTimer = null;
 
 export function toast(message) {
   const box = document.getElementById('toast');
+  // An open sheet covers the page, so the message has to sit inside it.
+  (document.querySelector('dialog[open]') ?? document.body).append(box);
   box.textContent = message;
   box.classList.add('show');
   clearTimeout(toastTimer);
@@ -64,4 +66,43 @@ export async function copyText(text, fallbackHost) {
     box.select();
     toast('Select the text and copy it');
   }
+}
+
+// A bottom sheet built on <dialog>, which gives Escape and a focus trap.
+// Tapping the backdrop also closes it. Returns { dialog, close }.
+export function openSheet(className, onClose = () => {}) {
+  const dialog = el('dialog', { class: `sheet ${className}` });
+  const viewport = window.visualViewport;
+
+  // Keep the sheet above the iPhone keyboard.
+  const fit = () => {
+    if (!viewport) return;
+    const below = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+    dialog.style.setProperty('--sheet-bottom', `${below}px`);
+    dialog.style.setProperty('--sheet-height', `${viewport.height}px`);
+  };
+
+  let pressedBackdrop = false;
+  dialog.addEventListener('pointerdown', (event) => {
+    pressedBackdrop = event.target === dialog;
+  });
+  dialog.addEventListener('click', (event) => {
+    // Ignore a text selection that was dragged out onto the backdrop.
+    if (event.target === dialog && pressedBackdrop) dialog.close();
+  });
+  dialog.addEventListener('close', () => {
+    viewport?.removeEventListener('resize', fit);
+    viewport?.removeEventListener('scroll', fit);
+    document.body.append(document.getElementById('toast'));
+    dialog.remove();
+    document.body.classList.remove('sheet-open');
+    onClose();
+  });
+
+  document.body.append(dialog);
+  document.body.classList.add('sheet-open');
+  viewport?.addEventListener('resize', fit);
+  viewport?.addEventListener('scroll', fit);
+  fit();
+  return { dialog, close: () => dialog.open && dialog.close() };
 }
