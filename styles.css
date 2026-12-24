@@ -307,6 +307,18 @@ main:focus { outline: none; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .copy-box { margin-bottom: 14px; }
 
+/* ---- Reading ----------------------------------------------------------- */
+.reading-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+.section-title { margin: 18px 0 8px; font-size: 1rem; color: var(--muted); }
+.to-read { margin-bottom: 16px; }
+.reading-row { padding: 8px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.reading-main { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; padding: 6px 0; cursor: pointer; }
+.reading-main input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--accent); }
+.reading-text { display: block; overflow-wrap: anywhere; }
+.reading-meta { display: block; font-size: 0.85rem; color: var(--muted); }
+.done .reading-text { text-decoration: line-through; color: var(--muted); }
+.reading-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
 /* ---- Sheets ------------------------------------------------------------ */
 body.sheet-open { overflow: hidden; }
 

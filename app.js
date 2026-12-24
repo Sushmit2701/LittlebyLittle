@@ -7,6 +7,7 @@ import { topicKey } from './model.js';
 import { openEditor, hasNewDraft } from './editor.js';
 import { drawLibrary } from './library.js';
 import { drawTopics, drawTopic } from './topics.js';
+import { drawReading } from './reading.js';
 
 const views = {};
 
@@ -66,7 +67,7 @@ function addNote() {
 views.library = drawLibrary;
 views.topics = drawTopics;
 views.topic = drawTopic;
-views.reading = (view) => view.append(emptyState('Reading', 'Your reading list will appear here.'));
+views.reading = drawReading;
 
 async function start() {
   const { available } = await storage.open();

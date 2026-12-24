@@ -4,6 +4,7 @@ import { state } from './store.js';
 import { el, emptyState, copyText } from './ui.js';
 import { noteCard } from './cards.js';
 import { openEditor } from './editor.js';
+import { readingRow } from './reading.js';
 import { SOURCES, UNSORTED, groupByTopic, topicKey, notesAsText } from './model.js';
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -39,7 +40,8 @@ export function drawTopic(view, key) {
   }
 
   const copyHost = el('div', {});
-  view.append(
+  const unread = state.reading.filter((item) => !item.done && topicKey(item.topic) === group.key);
+  view.append(...[
     el('h2', { class: 'screen-title' }, group.name),
     el('ul', { class: 'tally' }, sourcesIn(group.entries).map((source) => el('li', { class: `source-${source}` },
       el('span', { class: 'dot', 'aria-hidden': 'true' }),
@@ -55,6 +57,9 @@ export function drawTopic(view, key) {
         onclick: () => copyText(notesAsText(group.entries), copyHost),
       }, 'Copy as text')),
     copyHost,
+    unread.length > 0 && el('section', { class: 'to-read' },
+      el('h3', { class: 'section-title' }, 'To read'),
+      el('ul', { class: 'rows' }, unread.map(readingRow))),
     el('div', { class: 'list' }, group.entries.map((e) => noteCard(e, { showTopic: false }))),
-  );
+  ].filter(Boolean));
 }
