@@ -82,27 +82,38 @@ export function openSheet(className, onClose = () => {}) {
     dialog.style.setProperty('--sheet-height', `${viewport.height}px`);
   };
 
-  let pressedBackdrop = false;
-  dialog.addEventListener('pointerdown', (event) => {
-    pressedBackdrop = event.target === dialog;
-  });
-  dialog.addEventListener('click', (event) => {
-    // Ignore a text selection that was dragged out onto the backdrop.
-    if (event.target === dialog && pressedBackdrop) dialog.close();
-  });
-  dialog.addEventListener('close', () => {
+  // Runs at once when closed from code. The "close" event (Escape) arrives
+  // later, and two sheets must never overlap in the meantime.
+  let gone = false;
+  const cleanUp = () => {
+    if (gone) return;
+    gone = true;
     viewport?.removeEventListener('resize', fit);
     viewport?.removeEventListener('scroll', fit);
     document.body.append(document.getElementById('toast'));
     dialog.remove();
     document.body.classList.remove('sheet-open');
     onClose();
+  };
+  const close = () => {
+    if (dialog.open) dialog.close();
+    cleanUp();
+  };
+
+  let pressedBackdrop = false;
+  dialog.addEventListener('pointerdown', (event) => {
+    pressedBackdrop = event.target === dialog;
   });
+  dialog.addEventListener('click', (event) => {
+    // Ignore a text selection that was dragged out onto the backdrop.
+    if (event.target === dialog && pressedBackdrop) close();
+  });
+  dialog.addEventListener('close', cleanUp);
 
   document.body.append(dialog);
   document.body.classList.add('sheet-open');
   viewport?.addEventListener('resize', fit);
   viewport?.addEventListener('scroll', fit);
   fit();
-  return { dialog, close: () => dialog.open && dialog.close() };
+  return { dialog, close };
 }

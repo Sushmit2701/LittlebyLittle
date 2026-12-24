@@ -226,6 +226,9 @@ main:focus { outline: none; }
 .chip.source-ai { border-style: dashed; }
 .chip[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
 
+/* A mouse cannot swipe the row, so show every chip on wide screens. */
+@media (min-width: 700px) { .chips { flex-wrap: wrap; } }
+
 .list { display: flex; flex-direction: column; gap: 12px; }
 
 .card {
