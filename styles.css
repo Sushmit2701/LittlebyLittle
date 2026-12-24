@@ -211,6 +211,77 @@ main:focus { outline: none; }
 .source-teaching { --tint: var(--teaching-bg); --edge: var(--teaching-line); --pill: var(--teaching-pill); }
 .source-ai { --tint: var(--ai-bg); --edge: var(--ai-line); --pill: var(--ai-pill); }
 
+/* ---- Library ----------------------------------------------------------- */
+.chips {
+  display: flex;
+  gap: 8px;
+  margin: 10px -16px 4px;
+  padding: 4px 16px 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; border-radius: 22px; white-space: nowrap; }
+.chip[class*="source-"] { background: var(--tint); border: 2px solid var(--edge); }
+.chip.source-ai { border-style: dashed; }
+.chip[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600; }
+
+.list { display: flex; flex-direction: column; gap: 12px; }
+
+.card {
+  background: var(--tint);
+  border-left: 6px solid var(--edge);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.card.source-ai { border: 2px dashed var(--edge); border-left: 6px dashed var(--edge); }
+.card-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 0;
+}
+.card-open:focus-visible { outline-offset: -3px; }
+.card-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+.card-top time { font-size: 0.85rem; color: var(--muted); }
+.pill {
+  padding: 2px 10px;
+  border-radius: 12px;
+  background: var(--pill);
+  color: var(--pill-text);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.card-detail { font-size: 0.9rem; color: var(--muted); overflow-wrap: anywhere; }
+.card-text { display: block; width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-text.clamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  overflow: hidden;
+}
+.flag {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.origin { font-size: 0.85rem; font-style: italic; color: var(--muted); }
+.card-topic { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+.card-topic::before { content: "# "; content: "# " / ""; }
+.more { width: 100%; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; color: var(--text); font-weight: 600; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* ---- Sheets ------------------------------------------------------------ */
 body.sheet-open { overflow: hidden; }
 

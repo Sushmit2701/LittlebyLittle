@@ -5,6 +5,7 @@ import { state, reload, subscribe } from './store.js';
 import { emptyState } from './ui.js';
 import { topicKey } from './model.js';
 import { openEditor, hasNewDraft } from './editor.js';
+import { drawLibrary } from './library.js';
 
 const views = {};
 
@@ -54,14 +55,14 @@ function showDraftMark() {
 }
 
 function addNote() {
-  const [, name, param] = location.hash.split('/');
+  const { name, param } = route();
   const topic = name === 'topic'
-    ? state.entries.find((e) => topicKey(e.topic) === decodeURIComponent(param || ''))?.topic.trim()
+    ? state.entries.find((e) => topicKey(e.topic) === param)?.topic.trim()
     : '';
   openEditor({ topic: topic ?? '', onClose: showDraftMark });
 }
 
-views.library = (view) => view.append(emptyState('Library', 'Your notes will appear here.'));
+views.library = drawLibrary;
 views.topics = (view) => view.append(emptyState('Topics', 'Topics will appear here.'));
 views.reading = (view) => view.append(emptyState('Reading', 'Your reading list will appear here.'));
 
