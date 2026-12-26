@@ -18,6 +18,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -43,8 +44,15 @@ def rpc(name, **args):
         headers={"apikey": anon, "content-type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=30) as r:
-        body = r.read().decode()
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            body = r.read().decode()
+    except urllib.error.HTTPError as e:
+        msg = e.read().decode()[:300]
+        if "Unknown Garmin key" in msg:
+            raise SystemExit("CHUNKER_GARMIN_KEY doesn't match a key made in Daily Chunker. "
+                             "Make one in Settings → Garmin and paste it into the GitHub secret.")
+        raise SystemExit(f"Daily Chunker said: {msg}")
     return json.loads(body) if body else None
 
 
@@ -218,7 +226,8 @@ def main():
     try:
         g, first = sign_in(key)
     except SystemExit as e:
-        rpc("chunker_log_garmin", p_key=key, p_error=str(e)[:300])
+        if "doesn't match a key" not in str(e):
+            rpc("chunker_log_garmin", p_key=key, p_error=str(e)[:300])
         raise
     except Exception as e:
         msg = f"Garmin sign-in failed: {type(e).__name__}: {str(e)[:200]}"
