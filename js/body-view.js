@@ -97,7 +97,7 @@ function last30(state, today, key, days = 30) {
     .sort((a, b) => a.d.localeCompare(b.d));
 }
 
-export function bodyCards({ state, today, nowMin = 0 }) {
+export function bodyCards({ state, today, nowMin = 0, show = { steps: true, weight: true } }) {
   const rec = state.body?.[today];
   const avg = weekAverage(state, today);
   const usual = usualCurve(state, today);
@@ -110,7 +110,7 @@ export function bodyCards({ state, today, nowMin = 0 }) {
   const cards = [];
 
   // ----- steps -----
-  if (typeof rec?.steps === 'number' || avg) {
+  if (show.steps && (typeof rec?.steps === 'number' || avg)) {
     const steps = rec?.steps ?? 0;
     const curve = dayCurve(rec || { steps: 0 }, nowMin) || [[0, 0]];
     const ref = usual ? stepsAt(usual.pts, nowMin) : avg;
@@ -131,7 +131,7 @@ export function bodyCards({ state, today, nowMin = 0 }) {
   }
 
   // ----- weight -----
-  if (kg.length) {
+  if (show.weight && kg.length) {
     const lastKg = kg[kg.length - 1], kAvg = kg.reduce((a, p) => a + p.v, 0) / kg.length;
     const diff = lastKg.v - kAvg;
     const line = kg.length < 2 ? 'Add a few more weigh-ins to see your trend.'
@@ -148,7 +148,7 @@ export function bodyCards({ state, today, nowMin = 0 }) {
   }
 
   // ----- body fat: one small box -----
-  if (fat.length) {
+  if (show.weight && fat.length) {
     const lastF = fat[fat.length - 1], lo = Math.min(...fat.map((p) => p.v)), hi = Math.max(...fat.map((p) => p.v));
     cards.push(`<button class="card hl hl-fat" style="--c:var(--violet)" data-act="body-week" data-k="weight">
       <span><span class="eyebrow" style="color:var(--c)">Body fat</span>
@@ -156,7 +156,7 @@ export function bodyCards({ state, today, nowMin = 0 }) {
       <b style="color:var(--c)">${lastF.v.toFixed(1)}<small>%</small></b>
     </button>`);
   }
-  return `<div class="hl-grid">${cards.join('')}</div>`;
+  return cards.length ? `<div class="hl-grid">${cards.join('')}</div>` : '';
 }
 
 /** What slides up when a card is tapped: the last 7 days, and a way to add a weigh-in. */

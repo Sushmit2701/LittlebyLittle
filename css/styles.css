@@ -672,7 +672,7 @@ body.board-dragging, body.board-dragging * { -webkit-user-select: none !importan
    The calendar rebuild: Today, Week (Reclaim-style), Tasks
    Flatter than the rest of the clay: blocks are soft colour tiles so the week stays readable.
    ===================================================================== */
-@media (max-width: 899px) { .tabbar-inner { grid-template-columns: repeat(4, 1fr); } }
+@media (max-width: 899px) { .tabbar-inner { grid-template-columns: repeat(5, 1fr); } }
 .page-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 14px 18px; }
 .page-head .lede { margin-top: 6px; }
 .page-head .row { gap: 8px; }
@@ -1054,3 +1054,39 @@ div.field .seg { justify-self: start; }
 .hl-table td, .hl-table th { padding: 9px 4px; border-bottom: 1px solid var(--line); text-align: right; }
 .hl-table td:first-child, .hl-table th:first-child { text-align: left; }
 .hl-table th { font-size: .72rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+
+/* Body tab: Sleep, Recovery, Strain (body-tab.js) */
+.bt-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+.bt-card { display: grid; gap: 12px; align-content: start; }
+.bt-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.bt-big { display: grid; gap: 2px; }
+.bt-big b { font-family: var(--font-display); font-weight: 800; font-size: 2.4rem; line-height: 1.05; font-variant-numeric: tabular-nums; color: var(--c); }
+.bt-ring { display: grid; justify-items: center; gap: 2px; text-align: center; }
+.ring { width: 96px; height: 96px; }
+.ring-bg { fill: none; stroke: var(--well); stroke-width: 10; }
+.ring-fg { fill: none; stroke-width: 10; stroke-linecap: round; }
+.ring-num { font-family: var(--font-display); font-weight: 800; font-size: 26px; text-anchor: middle; fill: var(--ink); }
+.ring-sub { font-size: 11px; font-weight: 800; text-anchor: middle; fill: var(--muted); }
+.stage-bar { display: flex; gap: 3px; height: 14px; border-radius: 8px; overflow: hidden; }
+.stage-bar i { display: block; min-width: 4px; }
+.stage-key { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .82rem; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
+.stage-key i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+.bt-trend { display: grid; gap: 8px; }
+.seg-sm button { min-height: 34px; padding: 0 12px; font-size: .85rem; }
+.bt-trend .seg { justify-self: start; }
+.sleep-bars rect { fill: color-mix(in srgb, var(--c) 45%, transparent); }
+.sleep-bars rect.is-today { fill: var(--c); }
+.sleep-bars .need { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 4 5; }
+.bt-metrics { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.bt-vs { display: grid; }
+.bt-vs b { font-family: var(--font-display); font-weight: 800; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.bt-vs small { font-size: .8rem; color: var(--muted); font-weight: 700; }
+.bt-vs.up b { color: var(--green); }
+.bt-vs.down b { color: var(--amber); }
+.strain-bar { position: relative; height: 18px; border-radius: 10px; background: var(--well); box-shadow: var(--inset-sm); overflow: hidden; }
+.strain-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--c); border-radius: 10px; }
+.strain-target { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--green) 30%, transparent); border-left: 2px solid var(--green); border-right: 2px solid var(--green); }
+.bt-acts { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: .9rem; }
+.bt-acts li { display: flex; justify-content: space-between; gap: 10px; }
+.bt-acts li span:first-child { text-transform: capitalize; }
+.bt-foot { margin-top: 6px; }

@@ -33,6 +33,7 @@ export function toRows(state) {
   m.set('settings:main', syncedSettings(state.settings));
   for (const [d, v] of Object.entries(state.days || {})) m.set('day:' + d, v);
   for (const [d, v] of Object.entries(state.body || {})) m.set('body:' + d, v);
+  for (const [d, v] of Object.entries(state.garmin || {})) m.set('garmin:' + d, v);
   return m;
 }
 
@@ -122,8 +123,8 @@ export function applyRecord(state, kind, id, value) {
     state.settings = { ...state.settings, ...value, ...keep };
     return hash(syncedSettings(state.settings)) !== before;
   }
-  if (kind === 'day' || kind === 'body') {
-    const store = kind === 'day' ? (state.days ||= {}) : (state.body ||= {});
+  if (kind === 'day' || kind === 'body' || kind === 'garmin') {
+    const store = kind === 'day' ? (state.days ||= {}) : kind === 'body' ? (state.body ||= {}) : (state.garmin ||= {});
     if (value === undefined) {
       if (!(id in store)) return false;
       delete store[id];

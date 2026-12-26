@@ -9,6 +9,7 @@ import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, habitMark, gym
 import { renderProgress } from './progress.js';
 import { meterCard } from './meter-view.js';
 import { bodyWeekSheet } from './body-view.js';
+import { renderBody } from './body-tab.js';
 import { noteLetGo, jobMin } from './meter.js';
 import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hoursOf, hhmm, toMin, isPast,
@@ -811,6 +812,51 @@ async function makeHealthKey() {
     toast(/function|not find|PGRST202/i.test(e.message) ? 'Run the latest supabase/chunker.sql in Supabase first.' : e.message);
   }
 }
+// ----- Garmin: a scheduled job on GitHub pulls your Garmin data every 3 hours -----
+const REPO = 'https://github.com/Sushmit2701/LittlebyLittle';
+function garminSheet(key) {
+  const st = Cloud.getStatus();
+  const copy = (label, value) => `<div class="copy-row"><span class="small muted">${label}</span><code>${esc(value)}</code><button class="btn btn-sm" data-act="copy" data-v="${esc(value)}">Copy</button></div>`;
+  if (!st.signedIn) {
+    openSheet(`${sheetHead('Garmin')}
+      <div class="note note-warm"><p>Sign in to sync first (Settings → Sync across devices). Garmin data arrives through your sync account.</p></div>`);
+    return;
+  }
+  const err = links?.garminError;
+  const pulled = links?.garminPull ? new Date(links.garminPull) : null;
+  openSheet(`${sheetHead('Garmin')}
+    <div class="stack health-steps">
+      <p>Every 3 hours a small job on GitHub signs in to Garmin Connect and copies your sleep, heart rate, HRV and workouts here. Your Garmin password stays in GitHub’s locked secrets, never in this app.</p>
+      ${err === 'needs_code' ? `<form id="garmin-code" class="note note-warm stack"><p><b>Garmin sent you a sign-in code</b> (email or text). Type it here within 10 minutes.</p>
+        <div class="link-row"><input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" style="max-width:10em"><button class="btn btn-primary">Send</button></div></form>`
+        : err ? `<div class="note note-warm"><p><b>Last try didn’t work:</b> ${esc(err)}</p></div>`
+          : pulled ? `<p class="small muted">Last pulled ${pulled.toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.</p>` : ''}
+      ${key ? `<div class="note"><p><b>Your Garmin key</b> is shown only now. Do the steps below before closing this.</p></div>
+        ${copy('Garmin key', key)}` : linkState('garmin', 'garmin-key', 'Garmin key')}
+      <ol class="steps">
+        <li>Make your Garmin key above and copy it.</li>
+        <li>In Safari open <b>github.com/Sushmit2701/LittlebyLittle</b> → <b>Settings → Secrets and variables → Actions → New repository secret</b>.</li>
+        <li>Add three secrets, one at a time (name, then value):<br><i>CHUNKER_GARMIN_KEY</i>: the key<br><i>GARMIN_EMAIL</i>: your Garmin Connect email<br><i>GARMIN_PASSWORD</i>: your Garmin Connect password</li>
+        <li>Go to <b>Actions → Garmin pull → Run workflow</b>. The first run fetches your last 30 days.</li>
+        <li>If Garmin emails you a code, come back here: a box appears for it.</li>
+      </ol>
+      <p class="small muted">The key can only add Garmin days to your planner. After the first sign-in the job keeps Garmin’s login tokens (locked with your key) and doesn’t use your password again for about a year.</p>
+      <a class="btn-text small" href="${REPO}/actions/workflows/garmin.yml" target="_blank" rel="noopener">Open the job on GitHub</a>
+    </div>`);
+}
+async function makeGarminKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const key = 'chg_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  try {
+    await Cloud.rpc('chunker_set_garmin_key', { p_key: key });
+    ui.confirmLink = null;
+    links = { ...(links || {}), garmin: new Date().toISOString(), garminError: null };
+    garminSheet(key);
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
 // ---------- shared pieces ----------
 const DUMBBELL = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M3 10v4M6 8v8M18 8v8M21 10v4M6 12h12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
 const LEAF = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M5 19c0-8 5-13 14-14-1 9-6 14-14 14zM5 19l7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1410,12 +1456,19 @@ function prefsSheet() {
       </div>
       <div class="stack" style="gap:8px"><span class="field">Plan with Claude</span><button class="btn btn-sm" data-act="claude-setup" style="justify-self:start">${links?.claude ? '✓ Connected · ' : ''}Talk to Claude, and it updates your week here</button></div>
       <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">${links?.health ? '✓ Connected · ' : ''}Weight, body fat and steps from Apple Health</button></div>
+      <div class="stack" style="gap:8px"><span class="field">Garmin</span><button class="btn btn-sm" data-act="garmin-setup" style="justify-self:start">${links?.garmin ? '✓ Connected · ' : ''}Sleep, recovery and strain from Garmin</button></div>
+      <div class="stack" style="gap:8px"><span class="field">Body tab: show</span><div class="row">${BODY_TILES.map(([k, label]) => `<button type="button" class="chip" data-act="body-tile" data-k="${k}" aria-pressed="${tileOn(k)}">${label}</button>`).join('')}</div></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
       <div class="stack" style="gap:8px"><span class="field">Appearance</span>${seg('pref-theme', s.theme, [['auto', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']])}</div>
       <p class="small muted">Version <span id="app-version">${appVersion}</span></p>
     </div>`);
 }
+
+// Body tab tiles: sleep, recovery and strain start on; steps and weight start off.
+const BODY_TILES = [['sleep', 'Sleep'], ['recovery', 'Recovery'], ['strain', 'Strain'], ['steps', 'Steps'], ['weight', 'Weight']];
+const TILE_DEFAULT = { sleep: true, recovery: true, strain: true, steps: false, weight: false };
+const tileOn = (k) => state.settings.bodyTiles?.[k] ?? TILE_DEFAULT[k];
 
 // ---------- habits (managed in Progress) ----------
 function habitSheet() {
@@ -1680,8 +1733,8 @@ async function exportICS() {
 }
 
 // ---------- render ----------
-const VIEWS = { today: renderToday, week: renderWeek, tasks: renderTasks, progress: () => renderProgress({ state, today, esc, tint, ui, CHECK, nowMin: nowMin() }) };
-const WIDE = ['today', 'week', 'tasks', 'progress'];
+const VIEWS = { today: renderToday, week: renderWeek, tasks: renderTasks, progress: () => renderProgress({ state, today, esc, tint, ui, CHECK, nowMin: nowMin() }), body: () => renderBody({ state, today, nowMin: nowMin(), ui }) };
+const WIDE = ['today', 'week', 'tasks', 'progress', 'body'];
 function currentView() {
   const h = location.hash.slice(1);
   return VIEWS[h] ? h : h === 'planner' ? 'week' : 'today';
@@ -2029,8 +2082,12 @@ const actions = {
   'body-week'(el) { ui.bodyRange = '30'; bodyWeek(el.dataset.k); },
   'body-range'(el) { ui.bodyRange = el.dataset.r; bodyWeek('weight'); },
   'health-setup'() { ui.confirmLink = null; healthSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Apple Health') healthSheet(); }); },
-  'link-new'(el) { ui.confirmLink = el.dataset.k; el.dataset.k === 'claude' ? claudeSheet() : healthSheet(); },
-  'link-keep'() { const k = ui.confirmLink; ui.confirmLink = null; k === 'claude' ? claudeSheet() : healthSheet(); },
+  'link-new'(el) { ui.confirmLink = el.dataset.k; ({ claude: claudeSheet, garmin: garminSheet }[el.dataset.k] || healthSheet)(); },
+  'link-keep'() { const k = ui.confirmLink; ui.confirmLink = null; ({ claude: claudeSheet, garmin: garminSheet }[k] || healthSheet)(); },
+  'garmin-setup'() { ui.confirmLink = null; garminSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Garmin') garminSheet(); }); },
+  'garmin-key'() { makeGarminKey(); },
+  'sleep-span'(el) { ui.sleepSpan = +el.dataset.v; render(); },
+  'body-tile'(el) { const k = el.dataset.k; state.settings.bodyTiles = { ...TILE_DEFAULT, ...state.settings.bodyTiles, [k]: !tileOn(k) }; persist(); render(); prefsSheet(); },
   'health-key'() { makeHealthKey(); },
   'claude-setup'() { ui.confirmLink = null; claudeSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Plan with Claude') claudeSheet(); }); },
   'claude-key'() { makeClaudeKey(); },
@@ -2092,6 +2149,13 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const form = e.target;
   if (form.id === 'task-form') saveTaskDraft();
+  else if (form.id === 'garmin-code') {
+    const code = form.code.value.trim();
+    if (!code) return;
+    Cloud.rpc('chunker_set_garmin_code', { p_code: code })
+      .then(() => { toast('Sent. Garmin should connect within a minute.'); links = { ...(links || {}), garminError: null }; garminSheet(); })
+      .catch((err) => toast(err.message));
+  }
   else if (form.id === 'job-quick') {
     const raw = form.text.value.trim();
     if (!raw) return;

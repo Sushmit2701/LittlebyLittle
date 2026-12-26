@@ -196,3 +196,9 @@ grant execute on function public.chunker_link_status() to authenticated;
 -- Apple Health can also send steps (the day's total); see supabase/functions/chunker-health.
 -- chunker_log_body(p_key, p_kg, p_fat, p_date, p_steps): applied as migration "chunker_log_body_steps".
 -- Migration "chunker_log_body_steps_through_day": today's steps also keep each reading as [minute, steps] in data.stepsAt (max 96), so Progress can draw the day as a line.
+
+-- Garmin (Body tab): applied as migrations "chunker_garmin" and "chunker_garmin_code".
+-- kind 'garmin' rows (one per day) are written by .github/workflows/garmin.yml → scripts/garmin_pull.py
+-- through chunker_log_garmin(p_key, p_days, p_tokens, p_error), checked against chunker_garmin_keys.
+-- chunker_garmin_tokens / chunker_garmin_wait / chunker_garmin_code (job side, key-checked) and
+-- chunker_set_garmin_key / chunker_set_garmin_code (signed-in app) complete it; chunker_link_status adds garmin.

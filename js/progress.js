@@ -1,4 +1,4 @@
-// Progress: the score, steps/weight/body fat (body-view.js), Pip's mountain, gym and calories, and every habit's boxes.
+// Progress: the score, Pip's mountain, gym and calories, and every habit's boxes.
 import { addDays, weekStart, fmtDay, fromStr } from './dates.js';
 import {
   AREAS, AREA_ORDER, habitStreak, habitRate, heatmap, gymStreak, gymWeeks, calStreak, isAnytime, anytimeStats,
@@ -7,7 +7,6 @@ import {
 import { pipScene } from './pip.js';
 
 import { meterSection } from './meter-view.js';
-import { bodyCards } from './body-view.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
@@ -113,8 +112,6 @@ export function renderProgress({ state, today, esc, tint, nowMin = 0 }) {
       <h1>Progress</h1>
       <p class="lede">Systems, not goals. Every tick is a vote for the person you’re becoming.</p>
     </section>
-
-    ${bodyCards({ state, today, nowMin })}
 
     ${meterSection({ state, today, nowMin })}
 

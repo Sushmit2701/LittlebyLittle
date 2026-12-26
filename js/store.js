@@ -16,6 +16,7 @@ export function defaultState() {
     jobs: [], // quick things for a day: { id, text, date, done, doneOn, at?, minutes?, where? }
     days: {}, // 'YYYY-MM-DD' → { gym, cal, busy }
     body: {}, // 'YYYY-MM-DD' → { kg, fat }
+    garmin: {}, // 'YYYY-MM-DD' → sleep, heart rate, HRV, workouts (written by the Garmin pull; read-only here)
     lastPlanned: null,
     notice: null,
   };
