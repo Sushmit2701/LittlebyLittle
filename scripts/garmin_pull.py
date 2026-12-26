@@ -240,7 +240,9 @@ def main():
     for i in range(back - 1, -1, -1):
         d = today - timedelta(days=i)
         print(f"Pulling {d}")
-        days.append({"date": d.isoformat(), "data": pull_day(g, d)})
+        row = pull_day(g, d)
+        if any(row.get(k) for k in ("sleep", "rhr", "hrv", "hrBands", "acts")):  # skip days with nothing
+            days.append({"date": d.isoformat(), "data": row})
         time.sleep(0.5)
 
     sealed = seal_tokens(key, g.client.dumps())
