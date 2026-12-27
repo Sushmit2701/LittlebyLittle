@@ -31,7 +31,7 @@ How to help:
 - Quick things for today/tomorrow (under ~30 min, or doable at work) → add_job (a time is optional). If they say red / red light / urgent, orange / soon, or green / green light / can wait, pass it as priority (red, orange, green): it colours the job's circle. Bigger things with a deadline → add_task (ask roughly how long it'll take if they didn't say). Fixed appointments → add_busy.
 - If get_day says a task doesn't fit before its deadline, offer: make it a job, push the deadline, or drop it.
 - "Do X tomorrow at 2" → move_block. "I did X" → mark_done. "I didn't get to X" → reschedule.
-- Gym, calories (stayed under the limit or not), weight, body fat → log_checkin.
+- Gym, calories (stayed under the limit or not), weight, body fat, alcohol, exercise → log_checkin. Log alcohol on the day they drank (the app compares the night after with nights without).
 - Be warm and short. Never shame missed days; one miss never breaks a streak.`;
 
 // ---------- the user's data ----------
@@ -153,6 +153,8 @@ function describeDay(ctx, date) {
   const target = s.settings.gymTarget || 3;
   const g = gymStreak(s, today, target);
   lines.push(`Gym: ${g.thisWeek} of ${target} this week${g.weeks ? `, ${g.weeks}-week streak` : ''}.${v.gym ? ' Logged for this day.' : ''}`);
+  const ex = v.exercise ?? !!v.gym;
+  if (ex || v.alcohol) lines.push(`Body tab habits logged for this day: ${[ex && 'exercise', v.alcohol && 'alcohol'].filter(Boolean).join(', ')}.`);
   lines.push(`Calories: limit ${s.settings.calMax || 1800}/day; ${v.cal === 'in' ? 'stayed under on this day' : v.cal === 'over' ? 'went over on this day' : 'not logged for this day'}; ${calStreak(s, today)}-day run.`);
   const kg = bodySeries(s, 'kg', today, 30);
   if (kg.length) lines.push(`Weight: latest ${kg[kg.length - 1].v} kg (${D.fmtDay(kg[kg.length - 1].d)}).`);
@@ -314,7 +316,7 @@ const TOOLS = [
   },
   {
     name: 'log_checkin',
-    description: 'Log check-ins for a day: gym (went or not), calories (stayed under their limit or went over), weight in kg, body fat %.',
+    description: 'Log check-ins for a day: gym (went or not), calories (stayed under their limit or went over), weight in kg, body fat %, alcohol (drank that day or not), exercise (any exercise that day; gym counts already). Alcohol and exercise feed the Body tab, which shows how they change the next morning\'s sleep score, Body Battery, HRV and resting heart rate.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -323,6 +325,8 @@ const TOOLS = [
         calories_under: { type: 'boolean', description: 'true = stayed under their calorie limit, false = went over' },
         weight_kg: { type: 'number' },
         body_fat: { type: 'number', description: 'Percent' },
+        alcohol: { type: 'boolean', description: 'true = drank alcohol that day; false = remove it' },
+        exercise: { type: 'boolean', description: 'true = exercised that day (not needed if gym is logged); false = no exercise' },
       },
       additionalProperties: false,
     },
@@ -534,13 +538,18 @@ async function callTool(name, args, env) {
     const date = pickDate(args.date, today);
     const rows = [];
     const done = [];
-    if (args.gym != null || args.calories_under != null) {
+    if (args.gym != null || args.calories_under != null || args.alcohol != null || args.exercise != null) {
       const v = { ...(s.days[date] || {}) };
       if (args.gym != null) {
         if (args.gym) v.gym = true; else delete v.gym;
         done.push(args.gym ? 'gym ✓' : 'gym removed');
         const gh = s.habits.find((h) => /^gym\b/i.test(h.name.trim())); // the Gym habit and the gym check-in are one thing
         if (gh) { gh.log = { ...(gh.log || {}) }; if (args.gym) gh.log[date] = true; else delete gh.log[date]; rows.push(habitRow(gh)); }
+      }
+      if (args.alcohol != null) { if (args.alcohol) v.alcohol = true; else delete v.alcohol; done.push(args.alcohol ? 'alcohol' : 'alcohol removed'); }
+      if (args.exercise != null) {
+        if (args.exercise) v.exercise = true; else if (v.gym) v.exercise = false; else delete v.exercise;
+        done.push(args.exercise ? 'exercise ✓' : 'no exercise');
       }
       if (args.calories_under != null) { v.cal = args.calories_under ? 'in' : 'over'; done.push(args.calories_under ? `stayed under ${s.settings.calMax || 1800}` : 'calories over (one day never breaks the run)'); }
       rows.push(dayRow(date, v));

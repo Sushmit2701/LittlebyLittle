@@ -205,3 +205,15 @@ test('jobs: Claude can colour a job red, orange or green, from the field or from
   const day = (await tool(db, 'get_day', {})).content[0].text;
   assert.match(day, /Chase the MRI report \[orange: soon\]/);
 });
+
+test('Claude logs alcohol and exercise for the Body tab', async () => {
+  const db = fakeDb();
+  seed(db);
+  const r = (await tool(db, 'log_checkin', { date: '2026-12-06', alcohol: true, exercise: true })).content[0].text;
+  assert.match(r, /alcohol, exercise ✓/);
+  assert.deepEqual(db.rows.get('day:2026-12-06').data, { alcohol: true, exercise: true });
+  const day = (await tool(db, 'get_day', { date: '2026-12-06' })).content[0].text;
+  assert.match(day, /Body tab habits logged for this day: exercise, alcohol/);
+  await tool(db, 'log_checkin', { date: '2026-12-06', alcohol: false });
+  assert.equal(db.rows.get('day:2026-12-06').data.alcohol, undefined);
+});
