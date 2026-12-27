@@ -109,6 +109,8 @@ def sleep_part(raw):
         "wake": wake,
         "wakeMin": wake_min,
         "garminScore": score,
+        "avgHr": round(dto["avgHeartRate"]) if dto.get("avgHeartRate") else None,
+        "stress": round(dto["avgSleepStress"]) if dto.get("avgSleepStress") else None,
     }
     out = {"sleep": {k: v for k, v in s.items() if v is not None}}
     if raw.get("restingHeartRate"):
@@ -123,7 +125,40 @@ def hrv_part(raw):
     out = {}
     if summ.get("lastNightAvg"):
         out["hrv"] = round(summ["lastNightAvg"])
+    if summ.get("weeklyAvg"):
+        out["hrvWeek"] = round(summ["weeklyAvg"])
+    if summ.get("status"):
+        out["hrvStatus"] = summ["status"]  # Garmin's own verdict: BALANCED, UNBALANCED, LOW, POOR
+    base = summ.get("baseline") or {}
+    if base.get("balancedLow") and base.get("balancedUpper"):
+        out["hrvRange"] = [round(base["balancedLow"]), round(base["balancedUpper"])]
     return out
+
+
+def summary_part(raw):
+    """Garmin's daily summary: Body Battery, stress, heart rate."""
+    raw = raw or {}
+    bb = {k: raw.get(f) for k, f in (
+        ("now", "bodyBatteryMostRecentValue"), ("wake", "bodyBatteryAtWakeTime"),
+        ("high", "bodyBatteryHighestValue"), ("low", "bodyBatteryLowestValue"),
+        ("charged", "bodyBatteryChargedValue"), ("drained", "bodyBatteryDrainedValue"),
+    ) if isinstance(raw.get(f), (int, float))}
+    out = {"bb": bb} if bb else {}
+    for k, f in (("rhr", "restingHeartRate"), ("rhr7", "lastSevenDaysAvgRestingHeartRate"),
+                 ("hrMin", "minHeartRate"), ("hrMax", "maxHeartRate"), ("gSteps", "totalSteps")):
+        if isinstance(raw.get(f), (int, float)) and raw[f] > 0:
+            out[k] = round(raw[f])
+    if isinstance(raw.get("averageStressLevel"), (int, float)) and raw["averageStressLevel"] >= 0:
+        out["stress"] = round(raw["averageStressLevel"])
+    return out
+
+
+def readiness_part(raw):
+    """Garmin's Training Readiness (only some devices have it)."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("score"), (int, float)):
+        return {}
+    r = {"score": round(raw["score"]), "level": raw.get("level"), "note": raw.get("feedbackShort")}
+    return {"ready": {k: v for k, v in r.items() if v is not None}}
 
 
 def hr_part(raw):
@@ -141,6 +176,8 @@ def hr_part(raw):
         gap = min(max((nxt - ts) / 60000, 0), 5)  # minutes this reading stands for (at most 5)
         band = str(int(bpm) // 5 * 5)
         bands[band] = bands.get(band, 0) + gap
+    if vals:
+        out["hrAvg"] = round(sum(v[1] for v in vals) / len(vals))
     if bands:
         out["hrBands"] = {k: round(v, 1) for k, v in sorted(bands.items(), key=lambda kv: int(kv[0]))}
         out["hrUntil"] = local(vals[-1][0])[0]
@@ -177,6 +214,8 @@ def pull_day(g, d):
     row.update(hr_part(safe(g.get_heart_rates, ds)))
     row.update(sleep_part(safe(g.get_sleep_data, ds)))
     row.update(hrv_part(safe(g.get_hrv_data, ds)))
+    row.update(summary_part(safe(g.get_user_summary, ds)))
+    row.update(readiness_part(safe(g.get_morning_training_readiness, ds)))
     acts = safe(g.get_activities_by_date, ds, ds)
     if acts is not None:
         row.update(acts_part(acts))
@@ -241,7 +280,7 @@ def main():
         d = today - timedelta(days=i)
         print(f"Pulling {d}")
         row = pull_day(g, d)
-        if any(row.get(k) for k in ("sleep", "rhr", "hrv", "hrBands", "acts")):  # skip days with nothing
+        if any(row.get(k) for k in ("sleep", "rhr", "hrv", "hrBands", "acts", "bb")):  # skip days with nothing
             days.append({"date": d.isoformat(), "data": row})
         time.sleep(0.5)
 
