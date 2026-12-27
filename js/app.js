@@ -9,7 +9,7 @@ import { AREAS, AREA_ORDER, upgradeHabit, isScheduled, isAnytime, habitMark, gym
 import { renderProgress } from './progress.js';
 import { meterCard } from './meter-view.js';
 import { bodyWeekSheet } from './body-view.js';
-import { renderBody } from './body-tab.js';
+import { renderBody, BODY_TILES, TILE_DEFAULT } from './body-tab.js';
 import { noteLetGo, jobMin } from './meter.js';
 import {
   reflow, itemsOn, reviewItems, taskLeft, taskDoneMinutes, visibleBlocks, upgradeTask, hoursOf, hhmm, toMin, isPast,
@@ -826,7 +826,7 @@ function garminSheet(key) {
   const pulled = links?.garminPull ? new Date(links.garminPull) : null;
   openSheet(`${sheetHead('Garmin')}
     <div class="stack health-steps">
-      <p>Every 3 hours a small job on GitHub signs in to Garmin Connect and copies your sleep, heart rate, HRV and workouts here. Your Garmin password stays in GitHub’s locked secrets, never in this app.</p>
+      <p>Every 3 hours (or when you pull down on the Body tab) a small job on GitHub signs in to Garmin Connect and copies your sleep, Body Battery, heart rate and HRV here. Your Garmin password stays in GitHub’s locked secrets, never in this app.</p>
       ${err === 'needs_code' ? `<form id="garmin-code" class="note note-warm stack"><p><b>Garmin sent you a sign-in code</b> (email or text). Type it here within 10 minutes.</p>
         <div class="link-row"><input class="input" name="code" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" style="max-width:10em"><button class="btn btn-primary">Send</button></div></form>`
         : err ? `<div class="note note-warm"><p><b>Last try didn’t work:</b> ${esc(err)}</p></div>`
@@ -841,6 +841,15 @@ function garminSheet(key) {
         <li>If Garmin emails you a code, come back here: a box appears for it.</li>
       </ol>
       <p class="small muted">The key can only add Garmin days to your planner. After the first sign-in the job keeps Garmin’s login tokens (locked with your key) and doesn’t use your password again for about a year.</p>
+      <details class="note"><summary><b>Pull down to refresh</b> (one-time setup, about 3 minutes)</summary>
+        <p class="small">Pulling down on the Body tab asks GitHub to fetch from Garmin straight away. GitHub needs a key that lets the app start that one job (it can’t change any code).</p>
+        <ol class="steps">
+          <li>On github.com, tap your photo → <b>Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token</b>.</li>
+          <li>Name: <i>Daily Chunker refresh</i>. Expiration: the longest it offers. Repository access: <b>Only select repositories</b> → <i>LittlebyLittle</i>.</li>
+          <li>Permissions → Repository permissions → <b>Actions: Read and write</b>. Then <b>Generate token</b> and copy it.</li>
+          <li>On supabase.com, open your project → <b>Edge Functions → Secrets</b> → add name <i>GITHUB_ACTIONS_TOKEN</i>, value: the token. Save.</li>
+        </ol>
+      </details>
       <a class="btn-text small" href="${REPO}/actions/workflows/garmin.yml" target="_blank" rel="noopener">Open the job on GitHub</a>
     </div>`);
 }
@@ -1456,7 +1465,7 @@ function prefsSheet() {
       </div>
       <div class="stack" style="gap:8px"><span class="field">Plan with Claude</span><button class="btn btn-sm" data-act="claude-setup" style="justify-self:start">${links?.claude ? '✓ Connected · ' : ''}Talk to Claude, and it updates your week here</button></div>
       <div class="stack" style="gap:8px"><span class="field">Apple Health</span><button class="btn btn-sm" data-act="health-setup" style="justify-self:start">${links?.health ? '✓ Connected · ' : ''}Weight, body fat and steps from Apple Health</button></div>
-      <div class="stack" style="gap:8px"><span class="field">Garmin</span><button class="btn btn-sm" data-act="garmin-setup" style="justify-self:start">${links?.garmin ? '✓ Connected · ' : ''}Sleep, recovery and strain from Garmin</button></div>
+      <div class="stack" style="gap:8px"><span class="field">Garmin</span><button class="btn btn-sm" data-act="garmin-setup" style="justify-self:start">${links?.garmin ? '✓ Connected · ' : ''}Sleep, Body Battery and recovery from Garmin</button></div>
       <div class="stack" style="gap:8px"><span class="field">Body tab: show</span><div class="row">${BODY_TILES.map(([k, label]) => `<button type="button" class="chip" data-act="body-tile" data-k="${k}" aria-pressed="${tileOn(k)}">${label}</button>`).join('')}</div></div>
       <div class="stack" style="gap:8px"><span class="field">Focus timer</span>${focusPanel()}</div>
       ${syncSection()}
@@ -1465,9 +1474,7 @@ function prefsSheet() {
     </div>`);
 }
 
-// Body tab tiles: sleep, recovery and strain start on; steps and weight start off.
-const BODY_TILES = [['sleep', 'Sleep'], ['recovery', 'Recovery'], ['strain', 'Strain'], ['steps', 'Steps'], ['weight', 'Weight']];
-const TILE_DEFAULT = { sleep: true, recovery: true, strain: true, steps: false, weight: false };
+// Body tab tiles (body-tab.js): Garmin's ones start on; steps and weight start off.
 const tileOn = (k) => state.settings.bodyTiles?.[k] ?? TILE_DEFAULT[k];
 
 // ---------- habits (managed in Progress) ----------
@@ -2086,6 +2093,13 @@ const actions = {
   'link-keep'() { const k = ui.confirmLink; ui.confirmLink = null; ({ claude: claudeSheet, garmin: garminSheet }[k] || healthSheet)(); },
   'garmin-setup'() { ui.confirmLink = null; garminSheet(); loadLinks(() => { if ($('#sheet-title')?.textContent === 'Garmin') garminSheet(); }); },
   'garmin-key'() { makeGarminKey(); },
+  'body-habit'(el) {
+    const { k, d } = el.dataset;
+    const day = (state.days ||= {})[d] ||= {};
+    const on = k === 'exercise' ? (day.exercise ?? !!day.gym) : !!day[k];
+    if (on) { if (k === 'exercise' && day.gym) day.exercise = false; else delete day[k]; } else day[k] = true;
+    persist(); render();
+  },
   'sleep-span'(el) { ui.sleepSpan = +el.dataset.v; render(); },
   'body-tile'(el) { const k = el.dataset.k; state.settings.bodyTiles = { ...TILE_DEFAULT, ...state.settings.bodyTiles, [k]: !tileOn(k) }; persist(); render(); prefsSheet(); },
   'health-key'() { makeHealthKey(); },
@@ -2291,3 +2305,54 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.ready.then((r) => r.active?.postMessage('version'));
   }).catch(() => {});
 }
+
+// ---------- pull down to refresh (iPhone home-screen apps have no built-in one) ----------
+// Pulling down at the top of any screen syncs now. On the Body tab it also asks Garmin for fresh
+// numbers (a GitHub job, about 2 minutes), then syncs again when they should be in.
+(() => {
+  const PULL = 70; // how far to pull, in pixels
+  let y0 = null, dy = 0;
+  const pill = document.createElement('div');
+  pill.className = 'ptr';
+  pill.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(pill);
+  const show = (text, on) => { pill.textContent = text; pill.classList.toggle('on', on); };
+  document.addEventListener('touchstart', (e) => {
+    const sheetOpen = !$('#sheet')?.hidden;
+    y0 = window.scrollY <= 0 && !sheetOpen && e.touches.length === 1 && !e.target.closest('#week-scroll, .jobs.reordering, input, textarea') ? e.touches[0].clientY : null;
+    dy = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (window.scrollY > 0 || dy < 10) { show('', false); return; }
+    show(dy > PULL ? '↻ Release to refresh' : '↓ Pull to refresh', true);
+    pill.style.setProperty('--pull', `${Math.min(dy, PULL * 1.4) / 2}px`);
+  }, { passive: true });
+  document.addEventListener('touchend', () => {
+    const go = y0 !== null && dy > PULL && window.scrollY <= 0;
+    y0 = null;
+    if (!go) { show('', false); return; }
+    refreshNow();
+  });
+  async function refreshNow() {
+    show('Refreshing…', true);
+    const signedIn = Cloud.getStatus().signedIn;
+    if (!signedIn) { setTimeout(() => show('', false), 600); render(); return; }
+    await Cloud.syncNow();
+    show('', false);
+    if (currentView() !== 'body') { toast('Up to date.'); return; }
+    try {
+      const r = await Cloud.callFunction('chunker-garmin-now', {});
+      if (r?.started) {
+        toast('Asking Garmin. New numbers in about 2 minutes.');
+        for (const s of [80, 120, 180, 240]) setTimeout(() => Cloud.syncNow(), s * 1000);
+      } else if (r?.recent) {
+        toast(r.running ? 'Garmin is already being checked. A minute or two.' : 'Garmin was checked a few minutes ago. This is the latest.');
+        if (r.running) for (const s of [45, 90, 150]) setTimeout(() => Cloud.syncNow(), s * 1000);
+      } else if (r?.needsToken) toast('Synced. To fetch fresh Garmin data too, do the last step in Settings → Garmin.');
+      else if (r?.noGarmin) toast('Synced. Connect Garmin in Settings first.');
+      else toast(r?.message || 'Synced.');
+    } catch (e) { toast(e.message); }
+  }
+})();
