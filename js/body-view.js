@@ -13,7 +13,7 @@ export function withGarminSteps(state) {
   if (!state.garmin) return state;
   const body = { ...(state.body || {}) };
   for (const [d, g] of Object.entries(state.garmin)) {
-    if (typeof g?.gSteps !== 'number') continue;
+    if (typeof g?.gSteps !== 'number' || body[d]?.stepsFrom === 'phone') continue; // stepsFrom 'phone': keep Apple Health's number
     body[d] = { ...(body[d] || {}), steps: g.gSteps, stepsAt: Array.isArray(g.stepsAt) ? g.stepsAt : [] };
   }
   return { ...state, body };
