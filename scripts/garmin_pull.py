@@ -153,6 +153,25 @@ def summary_part(raw):
     return out
 
 
+def steps_part(raw):
+    """Garmin's steps through the day (15-minute pieces) as running totals: [[minute of day, steps], ...]."""
+    pts, total = [], 0
+    for p in raw or []:
+        n = p.get("steps") if isinstance(p, dict) else None
+        end = p.get("endGMT") if isinstance(p, dict) else None
+        if not isinstance(n, (int, float)) or not end:
+            continue
+        try:
+            t = datetime.fromisoformat(end.split(".")[0]).replace(tzinfo=timezone.utc).astimezone(LONDON)
+        except ValueError:
+            continue
+        if n <= 0:
+            continue
+        total += n
+        pts.append([min(t.hour * 60 + t.minute or 1440, 1440), int(total)])
+    return {"stepsAt": pts[-96:]} if pts else {}
+
+
 def readiness_part(raw):
     """Garmin's Training Readiness (only some devices have it)."""
     if not isinstance(raw, dict) or not isinstance(raw.get("score"), (int, float)):
@@ -216,6 +235,7 @@ def pull_day(g, d):
     row.update(hrv_part(safe(g.get_hrv_data, ds)))
     row.update(summary_part(safe(g.get_user_summary, ds)))
     row.update(readiness_part(safe(g.get_morning_training_readiness, ds)))
+    row.update(steps_part(safe(g.get_steps_data, ds)))
     acts = safe(g.get_activities_by_date, ds, ds)
     if acts is not None:
         row.update(acts_part(acts))
