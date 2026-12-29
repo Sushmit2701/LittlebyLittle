@@ -42,16 +42,3 @@ test('cards show today big, the usual beside it, and a body fat box', () => {
 test('nothing logged yet: one calm card to connect Apple Health', () => {
   assert.match(bodyCards({ state: defaultState(), today: TODAY }), /Connect Apple Health/);
 });
-
-test('Garmin steps replace the doubled-up Apple Health sum on days Garmin has them', async () => {
-  const { withGarminSteps } = await import('../js/body-view.js');
-  const s = withGarminSteps({ body: { '2026-12-27': { steps: 11370, kg: 73 }, '2026-12-20': { steps: 9000 } }, garmin: { '2026-12-27': { gSteps: 5764, stepsAt: [[600, 2000]] } } });
-  assert.deepEqual(s.body['2026-12-27'], { steps: 5764, kg: 73, stepsAt: [[600, 2000]] });
-  assert.equal(s.body['2026-12-20'].steps, 9000); // no Garmin that day: Apple Health stays
-});
-
-test('a day marked stepsFrom phone keeps the Apple Health steps', async () => {
-  const { withGarminSteps } = await import('../js/body-view.js');
-  const s = withGarminSteps({ body: { '2026-12-25': { steps: 6580, stepsFrom: 'phone' } }, garmin: { '2026-12-25': { gSteps: 2091 } } });
-  assert.equal(s.body['2026-12-25'].steps, 6580);
-});

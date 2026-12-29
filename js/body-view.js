@@ -5,20 +5,6 @@ import { addDays, fmtDay, fromStr, diffDays } from './dates.js';
 const fmt = (n) => Math.round(n).toLocaleString('en-GB');
 const hhmm = (m) => { const h = Math.floor(m / 60) % 24; return `${h % 12 || 12} ${h < 12 ? 'am' : 'pm'}`; };
 
-/**
- * Steps: when Garmin has a count for the day, use it (and its steps through the day). Apple Health's
- * sum from the shortcut counts the phone AND the band, so it doubles up on days you wear the band.
- */
-export function withGarminSteps(state) {
-  if (!state.garmin) return state;
-  const body = { ...(state.body || {}) };
-  for (const [d, g] of Object.entries(state.garmin)) {
-    if (typeof g?.gSteps !== 'number' || body[d]?.stepsFrom === 'phone') continue; // stepsFrom 'phone': keep Apple Health's number
-    body[d] = { ...(body[d] || {}), steps: g.gSteps, stepsAt: Array.isArray(g.stepsAt) ? g.stepsAt : [] };
-  }
-  return { ...state, body };
-}
-
 /** A day's readings as [minute, steps] points: what the shortcut sent through the day, ending at the total. */
 export function dayCurve(rec, endMin = 1440) {
   if (typeof rec?.steps !== 'number') return null;
@@ -111,8 +97,7 @@ function last30(state, today, key, days = 30) {
     .sort((a, b) => a.d.localeCompare(b.d));
 }
 
-export function bodyCards({ state: raw, today, nowMin = 0, show = { steps: true, weight: true } }) {
-  const state = withGarminSteps(raw);
+export function bodyCards({ state, today, nowMin = 0, show = { steps: true, weight: true } }) {
   const rec = state.body?.[today];
   const avg = weekAverage(state, today);
   const usual = usualCurve(state, today);
@@ -175,8 +160,7 @@ export function bodyCards({ state: raw, today, nowMin = 0, show = { steps: true,
 }
 
 /** What slides up when a card is tapped: the last 7 days, and a way to add a weigh-in. */
-export function bodyWeekSheet(raw, today, kind, range = '30') {
-  const state = withGarminSteps(raw);
+export function bodyWeekSheet(state, today, kind, range = '30') {
   const days = Array.from({ length: 7 }, (_, i) => addDays(today, -i));
   if (kind === 'steps') {
     const vals = days.map((d) => state.body?.[d]?.steps).filter((n) => typeof n === 'number');
@@ -186,7 +170,7 @@ export function bodyWeekSheet(raw, today, kind, range = '30') {
       <table class="hl-table"><tr><th>Day</th><th>Steps</th></tr>
       ${days.map((d) => { const n = state.body?.[d]?.steps; return `<tr><td>${fmtDay(d, today)}</td><td>${typeof n === 'number' ? fmt(n) : '–'}</td></tr>`; }).join('')}
       ${vals.length ? `<tr><td><b>Average</b></td><td><b>${fmt(avg)}</b></td></tr>` : ''}</table>
-      <p class="small muted">From Garmin on days it has your steps, otherwise from Apple Health.</p>`;
+      <p class="small muted">Your phone’s steps, from Apple Health.</p>`;
   }
   const RANGES = { '30': 30, '90': 91, '365': 365 };
   const span = RANGES[range] || 30;
